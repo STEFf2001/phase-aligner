@@ -1,11 +1,18 @@
 # Phase Aligner — allineamento tempo/fase multi-traccia (offline)
 
 ## Scarica e installa (utenti)
-1. Scarica il progetto: su GitHub **Code → Download ZIP**, poi estrailo.
-2. **Mac:** cartella `mac` → tasto destro su `Installa Phase Aligner.command` → Apri.
-3. **Windows:** cartella `windows` → doppio clic su `Installa Phase Aligner.bat`.
+**[Scarica l'app pronta dalla pagina Releases](https://github.com/STEFf2001/phase-aligner/releases/latest)**:
+`.dmg` per Mac (Apple Silicon / Intel), installer `.exe` o zip portatile per Windows. Python non serve.
 
-Serve Python 3.10+ (python.org). Istruzioni complete e spiegazione dei concetti in **[GUIDA.md](GUIDA.md)**.
+In alternativa, con Python 3.10+: **Code → Download ZIP**, poi `mac/Installa Phase Aligner.command`
+oppure `windows\Installa Phase Aligner.bat`.
+
+Istruzioni complete e spiegazione dei concetti in **[GUIDA.md](GUIDA.md)**.
+
+## Pubblicare una nuova versione (sviluppo)
+Aggiorna `version.py`, poi crea e pubblica il tag `vX.Y.Z`: GitHub Actions
+(`.github/workflows/release.yml`) costruisce le app su Mac e Windows, le avvia e le prova
+(`packaging/smoke_test.py`) e pubblica la Release.
 
 ## Installazione (sviluppo)
 ```bash

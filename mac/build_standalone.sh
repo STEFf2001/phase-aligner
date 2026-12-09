@@ -48,8 +48,18 @@ APP="dist/Phase Aligner.app"
 if [ -d "$APP" ] && command -v plutil >/dev/null 2>&1; then
   plutil -replace LSUIElement -bool true "$APP/Contents/Info.plist"
   plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
+  # l'Info.plist modificato invalida la firma ad-hoc di PyInstaller: su Apple Silicon
+  # un'app con firma non valida viene bloccata, quindi si rifirma (ad-hoc, senza account Apple)
+  codesign --force --deep --sign - "$APP"
+  codesign --verify --deep --strict "$APP"
 fi
 if [ -d "$APP" ] && command -v hdiutil >/dev/null 2>&1; then
-  hdiutil create -volname "Phase Aligner" -srcfolder "$APP" -ov -format UDZO "dist/PhaseAligner-$VERSION.dmg"
+  ARCH="${PA_ARCH:-$(uname -m)}"
+  STAGE="build/dmg"; rm -rf "$STAGE"; mkdir -p "$STAGE"
+  cp -R "$APP" "$STAGE/"
+  ln -s /Applications "$STAGE/Applicazioni"
+  hdiutil create -volname "Phase Aligner" -srcfolder "$STAGE" -ov -format UDZO \
+    "dist/PhaseAligner-$VERSION-mac-$ARCH.dmg"
 fi
 echo "Fatto: $(ls -d dist/* 2>/dev/null | tr '\n' ' ')"

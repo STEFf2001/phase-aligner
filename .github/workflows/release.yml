@@ -1,0 +1,193 @@
+# Build delle app autonome per Mac e Windows, test su macchine vere e pubblicazione della Release.
+# Parte da sola quando si crea un tag "v*" (es. v0.5.0); si puo' avviare anche a mano
+# (Actions -> Build e Release -> Run workflow): in quel caso costruisce e testa senza pubblicare.
+name: Build e Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  test:
+    name: Test (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+
+  build-mac:
+    name: App Mac (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.optional }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, arch: arm64, optional: false }
+          - { runner: macos-15-intel, arch: x86_64, optional: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Build .app e .dmg
+        env:
+          PYTHON: python
+          PA_ARCH: ${{ matrix.arch }}
+        run: bash mac/build_standalone.sh
+      - name: Smoke test dell'app compilata
+        run: |
+          pip install -r requirements.txt
+          INST="$RUNNER_TEMP/instance.json"
+          "dist/Phase Aligner.app/Contents/MacOS/Phase Aligner" --no-browser \
+            --instance-file "$INST" --log-file "$RUNNER_TEMP/app.log" &
+          python packaging/smoke_test.py --instance "$INST" --timeout 240 || { cat "$RUNNER_TEMP/app.log"; exit 1; }
+      - name: Smoke test dal .dmg (come lo usera' l'utente)
+        run: |
+          DMG=$(ls dist/*.dmg)
+          hdiutil attach "$DMG" -nobrowse -mountpoint /Volumes/PA
+          test -L "/Volumes/PA/Applicazioni"
+          cp -R "/Volumes/PA/Phase Aligner.app" "$RUNNER_TEMP/"
+          hdiutil detach /Volumes/PA
+          codesign --verify --deep --strict "$RUNNER_TEMP/Phase Aligner.app"
+          INST="$RUNNER_TEMP/instance2.json"
+          "$RUNNER_TEMP/Phase Aligner.app/Contents/MacOS/Phase Aligner" --no-browser --instance-file "$INST" &
+          python packaging/smoke_test.py --instance "$INST" --timeout 240
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.arch }}
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  build-windows:
+    name: App Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Build con PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt "pyinstaller>=6"
+          pyinstaller --noconfirm --clean --windowed --name "Phase Aligner" `
+            --icon windows\icon.ico --add-data "gui;gui" --add-data "GUIDA.md;." `
+            --hidden-import scipy.signal --hidden-import scipy.optimize --hidden-import scipy.ndimage `
+            --collect-data matplotlib phase_aligner_app.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Smoke test dell'exe
+        shell: pwsh
+        run: |
+          $inst = Join-Path $env:RUNNER_TEMP 'instance.json'
+          $log = Join-Path $env:RUNNER_TEMP 'app.log'
+          Start-Process -FilePath "dist\Phase Aligner\Phase Aligner.exe" `
+            -ArgumentList @('--no-browser', '--instance-file', "`"$inst`"", '--log-file', "`"$log`"")
+          python packaging/smoke_test.py --instance $inst --timeout 240
+          if ($LASTEXITCODE -ne 0) { Get-Content $log -ErrorAction SilentlyContinue; exit 1 }
+      - name: Installer (Inno Setup) e versione portatile
+        shell: pwsh
+        run: |
+          $ver = python -c "import version; print(version.__version__)"
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$ver" packaging\PhaseAligner.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Compress-Archive -Path "dist\Phase Aligner" -DestinationPath "dist\PhaseAligner-$ver-windows-portable.zip"
+      - name: Test dell'installer (installa, avvia, disinstalla)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\*-windows-setup.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER'
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Phase Aligner'
+          if (-not (Test-Path "$app\Phase Aligner.exe")) { Write-Error 'exe non installato'; exit 1 }
+          $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Phase Aligner.lnk'
+          if (-not (Test-Path $lnk)) { Write-Error 'collegamento nel menu Start mancante'; exit 1 }
+          $inst = Join-Path $env:RUNNER_TEMP 'instance3.json'
+          Start-Process -FilePath "$app\Phase Aligner.exe" -ArgumentList @('--no-browser', '--instance-file', "`"$inst`"")
+          python packaging/smoke_test.py --instance $inst --timeout 240
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Start-Process -Wait -FilePath "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES'
+          Start-Sleep -Seconds 3
+          if (Test-Path "$app\Phase Aligner.exe") { Write-Error 'disinstallazione incompleta'; exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/*-windows-setup.exe
+            dist/*-windows-portable.zip
+          if-no-files-found: error
+
+  # Prova su macchine vere anche gli installer "con Python" (metodo alternativo).
+  installer-scripts:
+    name: Installer con Python (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install -r requirements.txt
+      - name: Mac - installa, avvia, disinstalla
+        if: runner.os == 'macOS'
+        env:
+          PA_NO_OPEN: "1"
+          BROWSER: "true"
+        run: |
+          bash "mac/Installa Phase Aligner.command" < /dev/null
+          PREFIX="$HOME/Library/Application Support/PhaseAligner"
+          "$HOME/Applications/Phase Aligner.app/Contents/MacOS/PhaseAligner" &
+          python packaging/smoke_test.py --instance "$PREFIX/instance.json" --timeout 120 || { cat "$PREFIX/log.txt"; exit 1; }
+          PA_YES=1 bash "mac/Disinstalla Phase Aligner.command"
+          test ! -e "$PREFIX"
+      - name: Windows - installa, avvia, disinstalla
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PA_NO_PAUSE: "1"
+          PA_YES: "1"
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows\install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $prefix = Join-Path $env:LOCALAPPDATA 'PhaseAligner'
+          $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Phase Aligner.lnk'
+          if (-not (Test-Path $lnk)) { Write-Error 'collegamento sul Desktop mancante'; exit 1 }
+          Start-Process -FilePath (Join-Path $prefix 'Phase Aligner.cmd')
+          python packaging/smoke_test.py --instance (Join-Path $prefix 'instance.json') --timeout 120
+          if ($LASTEXITCODE -ne 0) { Get-Content (Join-Path $prefix 'log.txt'); exit 1 }
+          & (Join-Path $prefix 'bin\phase-align.cmd') --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows\uninstall.ps1
+          if (Test-Path $prefix) { Write-Error 'disinstallazione incompleta'; exit 1 }
+
+  release:
+    name: Pubblica la Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, build-mac, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - run: ls -la release
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Phase Aligner ${{ github.ref_name }}
+          body_path: packaging/RELEASE_NOTES.md
+          files: release/*

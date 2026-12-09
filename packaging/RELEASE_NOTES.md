@@ -1,0 +1,34 @@
+## Scarica
+
+| Sistema | File |
+|---|---|
+| **Mac con chip Apple** (M1, M2, M3, M4…) | `PhaseAligner-…-mac-arm64.dmg` |
+| **Mac con processore Intel** | `PhaseAligner-…-mac-x86_64.dmg` |
+| **Windows 10/11** | `PhaseAligner-…-windows-setup.exe` |
+| Windows senza installazione | `PhaseAligner-…-windows-portable.zip` |
+
+Non serve installare Python: è tutto incluso.
+Per sapere che Mac hai: menu  → Informazioni su questo Mac → "Chip" (Apple) oppure "Processore" (Intel).
+
+## Mac
+1. Apri il `.dmg` e trascina **Phase Aligner** sulla cartella **Applicazioni**.
+2. Apri Phase Aligner da Applicazioni. La prima volta macOS lo blocca, perché l'app non è firmata
+   con un account sviluppatore Apple:
+   - vai in **Impostazioni di Sistema → Privacy e sicurezza**, scorri in basso e premi **"Apri comunque"**;
+   - riapri l'app e conferma **Apri**.
+
+   Serve solo la prima volta.
+
+## Windows
+1. Avvia `PhaseAligner-…-windows-setup.exe`. Se compare "Windows ha protetto il PC", premi
+   **Ulteriori informazioni → Esegui comunque**: l'installer non è firmato.
+2. Segui l'installazione. Non servono diritti di amministratore. Alla fine trovi
+   **Phase Aligner** nel menu Start e, se l'hai scelto, sul Desktop.
+3. Per disinstallarlo: Impostazioni → App → Phase Aligner → Disinstalla.
+
+## Uso
+L'app si apre nel browser: trascina i WAV, scegli il Reference, premi **Analizza**, ascolta A/B ed
+esporta. La guida completa è nel pulsante **Guida** dell'app oppure in
+[GUIDA.md](https://github.com/STEFf2001/phase-aligner/blob/main/GUIDA.md).
+
+Ogni build è stata avviata e provata automaticamente su Mac e Windows veri prima della pubblicazione.

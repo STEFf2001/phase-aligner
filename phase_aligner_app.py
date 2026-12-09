@@ -22,6 +22,17 @@ import gui_server
 from version import APP_NAME, __version__
 
 
+def default_log_file() -> Path:
+    """Log dell'app autonoma: Mac ~/Library/Logs/PhaseAligner.log,
+    Windows %LOCALAPPDATA%\\PhaseAligner\\log.txt, altrove ~/.phasealigner/log.txt."""
+    import os
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Logs" / "PhaseAligner.log"
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        return Path(os.environ["LOCALAPPDATA"]) / "PhaseAligner" / "log.txt"
+    return Path.home() / ".phasealigner" / "log.txt"
+
+
 def _safe_console() -> None:
     """Evita UnicodeEncodeError su console/pipe non UTF-8 (Windows)."""
     for stream in (sys.stdout, sys.stderr):
@@ -56,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--log-file", type=Path,
                     help="scrive messaggi ed errori in questo file (usato dall'app Windows senza console)")
     args = ap.parse_args(argv)
+    if args.log_file is None and getattr(sys, "frozen", False):
+        args.log_file = default_log_file()
     if args.log_file:
         args.log_file.parent.mkdir(parents=True, exist_ok=True)
         log = open(args.log_file, "a", encoding="utf-8", buffering=1)

@@ -315,9 +315,51 @@ note anche che cosa hai sentito.
 
 ---
 
-## 5. Installazione su Mac
+## 5. Installazione (consigliata): app pronta
 
-### Metodo consigliato: installer (richiede Python)
+Vai su **https://github.com/STEFf2001/phase-aligner/releases**, apri l'ultima versione e
+scarica il file per il tuo computer. Python non serve: è tutto incluso.
+
+| Sistema | File |
+|---|---|
+| Mac con chip Apple (M1, M2, M3, M4…) | `PhaseAligner-…-mac-arm64.dmg` |
+| Mac con processore Intel | `PhaseAligner-…-mac-x86_64.dmg` |
+| Windows 10/11 | `PhaseAligner-…-windows-setup.exe` |
+| Windows senza installazione | `PhaseAligner-…-windows-portable.zip` |
+
+Che Mac hai? Menu  → **Informazioni su questo Mac**: se c'è la voce "Chip" è Apple, se c'è
+"Processore" è Intel.
+
+### Mac
+1. Apri il `.dmg` e trascina **Phase Aligner** sulla cartella **Applicazioni**.
+2. Apri Phase Aligner da Applicazioni. La prima volta macOS lo blocca, perché l'app non è
+   firmata con un account sviluppatore Apple (costa 99 $/anno):
+   - vai in **Impostazioni di Sistema → Privacy e sicurezza**, scorri in basso e premi
+     **"Apri comunque"**;
+   - riapri l'app e conferma **Apri**.
+
+   Serve solo la prima volta.
+3. Per aggiornare: scarica il nuovo `.dmg` e trascina di nuovo l'app in Applicazioni
+   (sostituisci). Per disinstallare: trascina l'app nel Cestino.
+
+### Windows
+1. Avvia `PhaseAligner-…-windows-setup.exe`. Se compare "Windows ha protetto il PC":
+   **Ulteriori informazioni → Esegui comunque** (l'installer non è firmato).
+2. Segui l'installazione. Non servono diritti di amministratore. Alla fine trovi
+   **Phase Aligner** nel menu Start e, se l'hai scelto, sul Desktop.
+3. Per aggiornare: esegui il setup della nuova versione. Per disinstallare:
+   **Impostazioni → App → Phase Aligner → Disinstalla**.
+
+La versione **portable** è uno zip: estrailo dove vuoi e avvia `Phase Aligner.exe`.
+
+---
+
+## 6. Installazione alternativa con Python: Mac
+
+Serve solo se non vuoi o non puoi usare l'app pronta, per esempio per provare una versione non
+ancora pubblicata. Scarica il progetto da GitHub con **Code → Download ZIP**.
+
+### Installer (richiede Python)
 1. Se non hai Python 3.10 o più recente:
    - scarica da **python.org → Downloads → macOS** l'installer "macOS 64-bit universal2";
    - installalo (doppio clic, avanti avanti);
@@ -354,7 +396,7 @@ Apple Silicon oppure Intel.
 
 ---
 
-## 6. Installazione su Windows
+## 7. Installazione alternativa con Python: Windows
 
 Funziona su Windows 10 e 11, con le stesse funzioni della versione Mac.
 
@@ -380,17 +422,9 @@ Cosa viene installato, tutto nel tuo utente e senza diritti di amministratore:
 
 ---
 
-## 7. Scaricare da GitHub
-
-Se il progetto è su GitHub, dalla pagina del repository: **Code → Download ZIP**, poi segui
-l'installazione per Mac o per Windows qui sopra. Per aggiornare scarica di nuovo lo zip e
-riesegui l'installer.
-
----
-
 ## 8. Riga di comando (facoltativa)
 
-L'installer crea anche il comando. Su Mac:
+L'installer con Python (sezioni 6 e 7) crea anche il comando. Su Mac:
 ```bash
 ~/Library/Application\ Support/PhaseAligner/bin/phase-align --help
 ```
@@ -420,6 +454,7 @@ L'output va in `CARTELLA/aligned_output/`. Tutte le opzioni sono nel `README.md`
 | "picchi periodici" su chitarra/basso | scegli il picco con il ritardo plausibile (pochi ms) e verifica con A/B |
 | Gli overhead si "spostano" di lato | attiva Stereo link (o controlla che i nomi abbiano L/R) |
 | Avviso clipping | attiva "scrivilo in float 32", oppure abbassa la traccia nella DAW prima di esportare |
-| L'app non si apre | guarda il log e mandamelo: Mac `~/Library/Application Support/PhaseAligner/log.txt`, Windows `%LOCALAPPDATA%\PhaseAligner\log.txt` |
+| L'app non si apre | guarda il log e mandamelo. App pronta: Mac `~/Library/Logs/PhaseAligner.log`, Windows `%LOCALAPPDATA%\PhaseAligner\log.txt`. Installer con Python: Mac `~/Library/Application Support/PhaseAligner/log.txt`, Windows `%LOCALAPPDATA%\PhaseAligner\log.txt` |
+| Mac: "è danneggiata e non può essere aperta" | nel Terminale: `xattr -dr com.apple.quarantine "/Applications/Phase Aligner.app"`, poi riapri |
 | Windows: "Python non trovato" anche dopo averlo installato | reinstalla Python spuntando "Add python.exe to PATH", poi riesegui l'installer |
 | La pagina non risponde | chiudi la scheda e riapri l'app dall'icona |
