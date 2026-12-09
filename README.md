@@ -1,0 +1,81 @@
+# Phase Aligner — allineamento tempo/fase multi-traccia (offline)
+
+## Scarica e installa (utenti)
+1. Scarica il progetto: su GitHub **Code → Download ZIP**, poi estrailo.
+2. **Mac:** cartella `mac` → tasto destro su `Installa Phase Aligner.command` → Apri.
+3. **Windows:** cartella `windows` → doppio clic su `Installa Phase Aligner.bat`.
+
+Serve Python 3.10+ (python.org). Istruzioni complete e spiegazione dei concetti in **[GUIDA.md](GUIDA.md)**.
+
+## Installazione (sviluppo)
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+## Uso rapido
+```bash
+python align_cli.py CARTELLA --list
+python align_cli.py CARTELLA -r Snare_Top --mode drums --stereo-link -x Click
+python align_cli.py CARTELLA -r Guitar_DI --mode guitar-bass
+```
+Output in `CARTELLA/aligned_output/` (o `-o DIR`): WAV allineati con stessa lunghezza,
+sample rate e formato, `sum_before.wav` / `sum_after.wav` (float 32, non normalizzati),
+`alignment_report.json` e `alignment_report.txt`. I file originali non vengono mai toccati.
+
+## Opzioni principali
+| Opzione | Effetto |
+|---|---|
+| `--mode drums \| guitar-bass` | profilo (lag window, rilevamento attacchi, gate anti-bleed) |
+| `--lag-min-ms / --lag-max-ms` | lag window personalizzata |
+| `--stereo-link` | coppie mono L/R riconosciute dal nome ricevono lo stesso shift |
+| `--link A.wav,B.wav` | gruppo esplicito (ripetibile) |
+| `--link-strategy earliest\|mean\|sum` | shift comune del gruppo (default `earliest`) |
+| `-x FILE` | esclude un file |
+| `--invert FILE` / `--keep-polarity FILE` / `--polarity off` | controllo polarità |
+| `--threshold-db`, `--max-windows`, `--whole-file` | controllo del windowing |
+| `--snap 0.01` | lag quasi interi → shift intero bit-exact (0 = off) |
+| `--force-low-confidence` | applica anche stime inaffidabili e peggiorative |
+| `--float-on-clip` | scrive in float 32 i file che supererebbero 0 dBFS |
+| `--share-report` (`--notes "..."`) | crea anche `report_condivisione.zip` da inviare per una valutazione |
+| `--dry-run` | solo analisi |
+| `--alternatives N` | picchi riportati per traccia (default 5, principale incluso) |
+| `--pick FILE=N` | usa il picco N del report (es. `--pick Room=2`) |
+| `--lag FILE=VALORE` | ritardo manuale da compensare: `3.1ms`, `149smp`, `106cm` |
+| `--peak-select phat\|corr` | picco GCC-PHAT più alto (default) o miglior correlazione |
+| `--spectral-phase` | dopo l'allineamento, all-pass IIR sulle basse/medie |
+| `--spectral-range LO HI` | range delle sezioni all-pass (drums 30–800 Hz, guitar-bass 40–1500 Hz) |
+| `--spectral-max-sections N` | sezioni all-pass in cascata (default 2) |
+
+Convenzione: **lag > 0 = Target in ritardo sul Reference**; lo shift applicato è −lag.
+
+## Picchi alternativi e fase (Milestone 3)
+Il report elenca per ogni traccia fino a 5 picchi della correlazione (rank, lag, offset dal
+principale, forza relativa, polarità, correlazione che si otterrebbe). Se i picchi sono
+multipli di uno stesso periodo (riff, note tenute) viene segnalato il periodo.
+Con `--spectral-phase` il Target già allineato passa per al massimo 2 all-pass (1° o 2°
+ordine, Q ≤ 3, f0 nel range del profilo) scelti per massimizzare la coerenza con il
+Reference: modulo esattamente 1 (nessun EQ), filtro causale (nessun pre-ringing); se non
+migliora davvero la correlazione nel dominio del tempo non viene applicato.
+
+## Interfaccia grafica, Mac e Windows (Milestone 4)
+```bash
+python phase_aligner_app.py          # apre la GUI nel browser (solo locale, 127.0.0.1)
+```
+- drag & drop dei WAV, ascolto A/B sincronizzato allo stesso volume, scelta picchi cliccando la curva
+- esportazione in `~/Music/Phase Aligner/<Reference>_<data-ora>/` + `report_condivisione.zip`
+- Mac: `mac/Installa Phase Aligner.command` (tasto destro → Apri), crea `~/Applications/Phase Aligner.app`;
+  `mac/Disinstalla Phase Aligner.command`; app autonoma opzionale con `bash mac/build_standalone.sh`
+- Windows: `windows\Installa Phase Aligner.bat` (installa in `%LOCALAPPDATA%\PhaseAligner`, collegamenti su
+  Desktop e menu Start); `windows\Disinstalla Phase Aligner.bat`; app autonoma con `windows\build_standalone.bat`
+- guida completa per l'utente: `GUIDA.md` (anche dal pulsante "Guida" nell'app)
+
+## Test
+```bash
+python make_test_session.py ./test_sessions
+python align_cli.py ./test_sessions/drums -r Snare_Top --stereo-link -x Click
+python align_cli.py ./test_sessions/phase -r Guitar_DI -m guitar-bass --spectral-phase
+python demo_milestone3.py
+python -m pytest -v
+```

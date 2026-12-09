@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase Aligner</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">Phase Aligner <span class="ver">v__VERSION__</span></div>
+  <div class="hdr-actions">
+    <button id="btn-guide" class="ghost">Guida</button>
+    <button id="btn-quit" class="ghost danger">Chiudi app</button>
+  </div>
+</header>
+
+<main>
+  <section class="card" id="files-card">
+    <div class="card-title">1 · Tracce</div>
+    <div id="dropzone">
+      <div class="dz-big">Trascina qui i file WAV</div>
+      <div class="dz-small">esportati dalla DAW con lo stesso inizio e la stessa lunghezza ·
+        <label class="link">oppure sceglili<input type="file" id="file-input" accept=".wav,.wave,audio/wav" multiple hidden></label>
+      </div>
+      <div id="upload-status"></div>
+    </div>
+    <div id="consistency" class="alert hidden"></div>
+    <table id="tracks-table" class="hidden">
+      <thead><tr>
+        <th title="Traccia di riferimento: non viene mai modificata">Ref</th>
+        <th>File</th><th>Formato</th><th>Durata</th>
+        <th title="Polarità: automatica oppure forzata">Polarità</th>
+        <th title="Picco della correlazione da usare (dopo l'analisi)">Picco</th>
+        <th title="Ritardo manuale da compensare, es. 3.1ms, 149smp, 106cm">Lag manuale</th>
+        <th title="Escludi dall'analisi e dall'export">Escludi</th><th></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+    <div id="pairs-info" class="muted"></div>
+    <div class="row-right"><button id="btn-clear" class="ghost small hidden">Rimuovi tutti</button></div>
+  </section>
+
+  <section class="card" id="settings-card">
+    <div class="card-title">2 · Impostazioni</div>
+    <div class="grid">
+      <label>Profilo
+        <select id="mode">
+          <option value="drums">Batteria (drums)</option>
+          <option value="guitar-bass">Chitarra / Basso (guitar-bass)</option>
+        </select>
+      </label>
+      <label>Lag min (ms)<input id="lag_min_ms" type="number" step="0.5"></label>
+      <label>Lag max (ms)<input id="lag_max_ms" type="number" step="0.5"></label>
+      <label class="check"><input id="stereo_link" type="checkbox"> Stereo link (coppie L/R)</label>
+      <label>Strategia link
+        <select id="link_strategy">
+          <option value="earliest">earliest (mic più vicino)</option>
+          <option value="mean">mean (media)</option>
+          <option value="sum">sum (somma dei canali)</option>
+        </select>
+      </label>
+      <label class="check"><input id="spectral_phase" type="checkbox"> Ottimizza fase basse/medie (all-pass)</label>
+    </div>
+    <details class="advanced">
+      <summary>Avanzate</summary>
+      <div class="grid">
+        <label>Scelta del picco
+          <select id="peak_select">
+            <option value="phat">picco GCC-PHAT più alto</option>
+            <option value="corr">miglior correlazione</option>
+          </select>
+        </label>
+        <label>Polarità automatica
+          <select id="polarity"><option value="auto">sì</option><option value="off">no (mai invertire)</option></select>
+        </label>
+        <label>Gate anti-bleed (dB)<input id="threshold_db" type="number" step="1" placeholder="dal profilo"></label>
+        <label>All-pass da (Hz)<input id="spectral_lo" type="number" step="10" placeholder="dal profilo"></label>
+        <label>All-pass a (Hz)<input id="spectral_hi" type="number" step="10" placeholder="dal profilo"></label>
+        <label class="check"><input id="whole_file" type="checkbox"> Analizza l'intero file</label>
+        <label class="check"><input id="force_low_confidence" type="checkbox"> Applica anche stime poco affidabili</label>
+      </div>
+    </details>
+    <div class="row-right">
+      <span id="analyze-status" class="muted"></span>
+      <button id="btn-analyze" class="primary" disabled>Analizza</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="results-card">
+    <div class="card-title">3 · Risultati</div>
+    <div id="summary"></div>
+    <div id="session-warnings"></div>
+    <div id="track-views"></div>
+    <details><summary>Report testuale completo</summary><pre id="report-text"></pre></details>
+  </section>
+
+  <section class="card hidden" id="export-card">
+    <div class="card-title">4 · Esporta</div>
+    <div class="grid">
+      <label class="wide">Cartella di destinazione<input id="export-dest" type="text"></label>
+      <label class="check"><input id="float_on_clip" type="checkbox"> Se un file supererebbe 0 dBFS scrivilo in float 32</label>
+      <label class="wide">Note per il report (facoltative)<textarea id="notes" rows="2" placeholder="es. kit registrato con 8 mic, OH in configurazione XY, sento il rullante vuoto..."></textarea></label>
+    </div>
+    <div class="row-right">
+      <button id="btn-report" class="ghost">Scarica report da condividere</button>
+      <button id="btn-export" class="primary">Esporta WAV allineati</button>
+    </div>
+    <div id="export-result"></div>
+  </section>
+</main>
+
+<footer id="player" class="hidden">
+  <div class="pl-left">
+    <button id="pl-play" class="primary round" title="Play / Stop (barra spaziatrice)">▶</button>
+    <div class="ab">
+      <button id="pl-a" class="ab-btn" title="Tasto A">A · prima</button>
+      <button id="pl-b" class="ab-btn active" title="Tasto B">B · dopo</button>
+    </div>
+    <select id="pl-source"></select>
+    <label class="check small"><input id="pl-loop" type="checkbox" checked> loop</label>
+  </div>
+  <div class="pl-mid">
+    <input id="pl-seek" type="range" min="0" max="1000" value="0">
+    <span id="pl-time">0:00.0</span>
+  </div>
+  <div class="pl-right muted small" id="pl-status">A/B sincronizzato: stesso volume, cambi senza interruzioni (tasti A / B, spazio)</div>
+</footer>
+
+<div id="modal" class="hidden">
+  <div class="modal-box">
+    <button id="modal-close" class="ghost small">Chiudi</button>
+    <div id="modal-content" class="md"></div>
+  </div>
+</div>
+
+<div id="toast" class="hidden"></div>
+<script>window.PA_TOKEN = "__TOKEN__";</script>
+<script src="/static/app.js"></script>
+</body>
+</html>

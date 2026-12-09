@@ -1,0 +1,425 @@
+# Guida di Phase Aligner
+
+Phase Aligner mette in tempo e in fase le tracce registrate con più microfoni sulla stessa
+sorgente: per esempio i microfoni di una batteria, oppure DI + amplificatore di chitarra o basso.
+Lavora fuori dalla DAW: esporti i WAV, li allinei qui e li reimporti.
+
+Cosa non fa mai:
+- non cambia il volume;
+- non normalizza;
+- non applica EQ né limiter;
+- non tocca i file originali.
+
+---
+
+## 1. I concetti, in parole semplici
+
+### Perché serve allineare
+Il suono arriva a ogni microfono in un momento diverso, perché il suono viaggia a circa
+**34 cm ogni millisecondo**.
+- Un overhead a 1 m dal rullante riceve il colpo circa **3 ms dopo** il microfono sul rullante.
+- Il microfono dell'ampli arriva dopo la DI: l'ampli stesso introduce latenza e c'è la
+  distanza tra cono e capsula.
+
+Quando sommi tracce sfasate, alcune frequenze si cancellano: è il **comb filter**, cioè suono
+vuoto, nasale, poco punch e basse che spariscono. Allineare significa spostare le tracce in
+ritardo in modo che i transienti coincidano.
+
+### Reference
+È la traccia "fissa", quella che non viene spostata; tutte le altre si allineano a lei.
+
+Come sceglierla:
+- **Batteria:** di solito il microfono più vicino alla sorgente più importante (Snare Top
+  oppure Kick In), oppure gli overhead se vuoi che l'immagine stereo resti com'è.
+- **Chitarra/basso:** la **DI**, perché arriva per prima ed è la più pulita.
+
+Il file Reference viene copiato identico, bit per bit.
+
+### Lag, shift, ms, campioni, cm
+- **Lag**: di quanto la traccia (Target) è in ritardo rispetto al Reference.
+  - **Positivo** = il Target arriva dopo, ed è il caso normale.
+  - **Negativo** = il Target arriva prima, per esempio un close mic usato come Target
+    mentre il Reference sono gli overhead.
+- **Shift**: lo spostamento applicato, cioè l'opposto del lag. Se il Target è 3 ms in
+  ritardo, viene anticipato di 3 ms.
+- Il valore è mostrato in tre unità:
+  - **campioni** (a 48 kHz, 1 ms = 48 campioni);
+  - **ms**;
+  - **cm**, la distanza equivalente: utile per capire se il numero ha senso fisicamente.
+    Se un overhead risulta a 30 metri, c'è qualcosa che non va.
+- Lo spostamento può essere **frazionario** (sotto il campione). Quando il valore è quasi
+  intero (entro 0,01 campioni) viene arrotondato e lo spostamento diventa una semplice copia
+  dei campioni, senza alcun ricalcolo (**snap**).
+- La lunghezza del file non cambia mai: quello che "esce" da un lato viene sostituito con
+  silenzio.
+
+### Polarità
+Un microfono può avere la **polarità invertita** rispetto al Reference: la forma d'onda è
+"capovolta". Succede tipicamente con:
+- Snare Bottom contro Snare Top (guardano il rullante da lati opposti);
+- Kick In contro Kick Out;
+- un cablaggio invertito.
+
+Il programma la rileva e la corregge da solo. Nella tabella "Polarità" puoi forzarla:
+- **auto**;
+- **inverti**;
+- **mantieni**.
+
+### Correlazione di fase (prima → dopo)
+È un numero da **−1 a +1** che dice quanto la traccia "somma bene" con il Reference:
+
+| Valore | Significato |
+|---|---|
+| +1 | identiche: somma perfetta |
+| 0 | indipendenti |
+| negativo | si cancellano |
+
+Due microfoni diversi non arrivano mai a +1 (timbro diverso, ambiente, rientri), quindi
+conta **quanto aumenta** dopo l'allineamento.
+
+Indicazioni di massima:
+
+| Coppia di tracce | Valore "dopo" tipico |
+|---|---|
+| Overhead | 0,3–0,6 |
+| Close mic | 0,6–0,9 |
+| DI + ampli | 0,5–0,9 |
+
+### Affidabilità (PSR)
+**PSR** (peak-to-sidelobe ratio) indica quanto il picco della correlazione emerge rispetto
+al resto:
+- **alto** (≥ 2–3) = stima sicura;
+- **vicino a 1** = il programma "non è sicuro".
+
+Se la stima è poco affidabile **e** peggiora la correlazione, la traccia viene lasciata com'è
+e vedi l'avviso "STIMA SCARTATA". Puoi forzarla con l'opzione avanzata "Applica anche stime
+poco affidabili", oppure scegliere a mano un picco o un lag.
+
+Le cause tipiche di una stima poco affidabile:
+- un **Kick Sub** o un **sub-woofer mic**, che contengono solo frequenze bassissime: ogni
+  ciclo somiglia all'altro e il picco è ambiguo;
+- una traccia quasi vuota.
+
+### Finestre di analisi (anti-bleed)
+Ogni microfono di batteria capta anche gli altri pezzi del kit (il **bleed**): il microfono
+del tom sente il rullante, l'hi-hat sente tutto. Se il programma analizzasse l'intero file,
+si confonderebbe.
+
+Per evitarlo:
+1. trova gli **attacchi forti della Reference** (i colpi di rullante, se la Reference è il
+   rullante);
+2. analizza solo dei brevi pezzi attorno a quei colpi;
+3. per ogni traccia, scarta i pezzi in cui quella traccia è quasi silenziosa.
+
+Se gli attacchi trovati sono meno di 3, usa tutto il file (viene segnalato nel report).
+
+### Profili: batteria vs chitarra/basso
+
+| | **drums** | **guitar-bass** |
+|---|---|---|
+| Ritardi cercati | da −25 a +60 ms (mic lontani, room) | da −15 a +30 ms |
+| Finestre | brevi (3 ms prima, 45 ms dopo l'attacco) | più lunghe (5 / 90 ms): note tenute |
+| Gate anti-bleed | −20 dB | −24 dB |
+| All-pass | 30–800 Hz | 40–1500 Hz |
+
+### Stereo link
+Le coppie stereo (OH L/R, Room L/R) devono ricevere **lo stesso spostamento**, altrimenti
+l'immagine stereo si sposta di lato.
+- Con "Stereo link" le coppie vengono riconosciute dal nome: `OH_L` / `OH_R`, `Room L` /
+  `Room R`, ecc. L'elenco compare sotto la tabella tracce.
+- I file già stereo vengono sempre trattati come una coppia.
+
+Strategie per decidere lo spostamento comune:
+- **earliest** (consigliata): usa il microfono che arriva per primo, cioè il più vicino.
+- **mean**: la media dei due.
+- **sum**: analizza la somma L+R come se fosse un'unica traccia.
+
+Se il Reference fa parte di una coppia (es. Reference = OH L), il partner resta fermo.
+
+### Picchi alternativi
+La correlazione può avere più di un picco: per esempio il colpo diretto e la sua riflessione
+sul pavimento, oppure, nei riff ripetitivi, la nota uguale una battuta dopo.
+
+Il programma mostra fino a 5 picchi. Per ognuno indica:
+- il **ritardo**;
+- la **forza** relativa (1 = picco principale);
+- la **polarità**;
+- la **correlazione** che otterresti scegliendolo.
+
+Se un picco alternativo darebbe una correlazione migliore viene suggerito negli avvisi. Se i
+picchi sono **multipli di uno stesso periodo** (riff o note tenute) compare
+"picchi periodici ogni X ms": in quel caso il picco giusto è quasi sempre quello con il
+ritardo fisicamente plausibile (pochi ms per un ampli). Ascolta e scegli.
+
+Per scegliere un picco:
+- nella colonna **Picco** della tabella;
+- oppure cliccando sul grafico della curva nei risultati.
+
+L'analisi si ripete da sola.
+
+### Lag manuale
+Se sai già il ritardo (es. "l'ampli è a 20 cm") puoi scriverlo nella colonna "Lag manuale".
+Specifica sempre l'unità: `3.1ms`, `149smp`, `20cm`.
+
+### Fase spettrale (all-pass) — facoltativa
+Anche con i transienti perfettamente allineati, la fase alle basse e medie frequenze può
+restare "ruotata": per esempio un cabinet chiuso o un microfono dinamico ruotano la fase
+delle basse in modo diverso dalla DI.
+
+L'opzione **"Ottimizza fase basse/medie"**:
+- aggiunge al massimo 2 filtri **all-pass**, che cambiano solo la fase e mai il volume di
+  nessuna frequenza;
+- sceglie i filtri che massimizzano la somma con il Reference;
+- li applica solo se migliorano davvero la correlazione.
+
+È utile soprattutto per DI + ampli e Kick In/Out. Usala ascoltando: è un intervento più
+"creativo" dello shift.
+
+Nota: se nel report compare "la sezione del 1° ordine porta a −180° la fase sopra..."
+significa che alle alte frequenze la traccia risulta di fatto con polarità invertita. Di
+solito è giusto (è ciò che migliora la somma), ma controlla a orecchio.
+
+### Clipping
+Spostare o invertire non cambia il livello, ma lo spostamento frazionario può far superare di
+pochissimo 0 dBFS a un picco già al limite.
+- Il programma lo **segnala** nel report.
+- Con "Se un file supererebbe 0 dBFS scrivilo in float 32", quei file vengono salvati in
+  float, senza clip e senza normalizzare.
+
+---
+
+## 2. Esportare dalla DAW (importante)
+
+1. Seleziona le tracce da allineare (es. tutti i microfoni della batteria di una canzone).
+2. Esporta/consolida **ogni traccia in un WAV separato**:
+   - **stesso punto di inizio** per tutte (es. dalla battuta 1 o dall'inizio del brano);
+   - **stessa lunghezza**;
+   - **sample rate** nativo della sessione (es. 48 kHz), 24 bit;
+   - **senza** plugin, fader, pan o automazioni: tracce "pulite", pre-fader;
+   - **mono** per i microfoni mono; per gli stereo va bene un file stereo oppure L e R
+     separati.
+3. Dai nomi chiari: `Kick_In`, `Snare_Top`, `OH_L`, `OH_R`, `Room_L`, `Room_R`...
+   Lo stereo link riconosce L/R dal nome.
+4. Non serve esportare il click o le tracce non correlate. Se ci sono, escludile.
+
+Dopo l'allineamento reimporta i WAV nella DAW **alla stessa posizione di inizio** e sostituisci
+le tracce originali (oppure tienile mute per confronto).
+
+---
+
+## 3. Usare l'app (interfaccia grafica)
+
+Apri **Phase Aligner** (Mac: da Applicazioni o con Spotlight; Windows: dal collegamento sul
+Desktop o dal menu Start). Si apre una pagina nel browser: l'app gira tutta sul tuo computer e
+nulla viene inviato in rete.
+
+### 1 · Tracce
+- **Trascina i WAV** nel riquadro, oppure clicca "sceglili". Puoi aggiungerne altri in
+  qualunque momento; non serve una cartella.
+- Tutti i file devono avere stesso sample rate e stessa lunghezza; altrimenti compare un
+  errore che dice quale file è diverso.
+- Nella tabella:
+  - **Ref**: scegli il Reference.
+  - **Polarità**: auto / inverti / mantieni.
+  - **Picco**: dopo l'analisi, scegli un picco alternativo.
+  - **Lag manuale**: forza un ritardo.
+  - **Escludi**: la traccia resta caricata ma non viene esportata né analizzata.
+
+### 2 · Impostazioni
+Le impostazioni principali:
+- il **profilo** (Batteria o Chitarra/Basso);
+- la **lag window** (di solito non toccarla);
+- lo **Stereo link** con la sua strategia;
+- l'**all-pass**.
+
+In **Avanzate**:
+- criterio del picco (il più alto oppure la miglior correlazione);
+- polarità automatica sì/no;
+- soglia del gate anti-bleed;
+- range dell'all-pass;
+- analisi dell'intero file;
+- forzare le stime poco affidabili.
+
+Premi **Analizza**: ci vogliono pochi secondi; con l'all-pass un po' di più.
+
+### 3 · Risultati
+Per ogni traccia trovi:
+- lo shift (campioni, ms, cm);
+- la polarità;
+- la correlazione prima → dopo;
+- il PSR;
+- gli avvisi;
+- il grafico della curva con i picchi, cliccabili.
+
+In fondo c'è il **report testuale completo**.
+
+### Ascolto A/B (barra in basso)
+- Scegli cosa ascoltare: **Somma di tutte le tracce**, oppure **Reference + una traccia**
+  (anche con il pulsante 🎧 sulla riga della traccia).
+- **A** = prima, **B** = dopo. Passano in modo sincronizzato e senza interruzioni, **allo
+  stesso volume** (stesso guadagno per A e B), così il confronto è onesto.
+- Tasti: `A`, `B`, `Spazio` (play/pausa). Opzione loop.
+- Cosa ascoltare nel "dopo":
+  - più **punch** e più **basse** nella somma;
+  - transienti più definiti;
+  - meno suono "vuoto" o "phaser".
+
+  Se il "dopo" suona peggio, prova un picco alternativo.
+
+### 4 · Esporta
+- Scegli la **cartella di destinazione** (default: `Musica/Phase Aligner`). Ogni esportazione
+  crea una sottocartella `NomeReference_data-ora`.
+- Dentro trovi:
+  - i **WAV allineati**, con stesso nome, formato, bit depth e lunghezza degli originali;
+  - `sum_before.wav` / `sum_after.wav`, le somme di controllo (float 32, non normalizzate);
+  - `alignment_report.txt` / `.json`;
+  - il report da condividere (vedi sotto).
+- Puoi scrivere delle **note** ("gli overhead dopo sembrano più stretti", "il kick sub non mi
+  convince"...): finiscono nel report.
+
+### Chiudere l'app
+Usa il pulsante **Chiudi app** in alto. Se chiudi solo la scheda del browser, l'app si chiude
+da sola dopo 10 minuti. Se riapri Phase Aligner mentre è già aperta, ritrovi la stessa
+sessione.
+
+---
+
+## 4. Il report da condividere (per valutarlo insieme)
+
+Con **"Scarica report da condividere"**, oppure automaticamente a ogni esportazione, ottieni
+`report_condivisione.zip`. È un file di poche centinaia di KB e **non contiene audio**. Dentro
+ci sono tre file.
+
+**`report_condivisione.md`** — testo leggibile con:
+- ambiente e impostazioni;
+- elenco dei file;
+- tabella dei risultati;
+- picchi alternativi;
+- correlazione per banda (basse 20–200 Hz, medie 200–2k, alte 2k–16k), prima → dopo;
+- per la somma di tutte le tracce, il guadagno per ottava dopo − prima: valori positivi
+  in basso = meno cancellazioni;
+- la forma della curva vicino al picco;
+- le finestre di analisi usate;
+- le tue note.
+
+**`report_grafico.png`** — grafici:
+- guadagno per ottava della somma;
+- correlazioni prima/dopo;
+- per ogni traccia, lo zoom sul colpo più forte (Reference, prima, dopo);
+- la curva GCC-PHAT con i picchi.
+
+**`alignment_report.json`** — tutti i numeri.
+
+**Mandami lo zip** (allegandolo qui in chat) e lo valutiamo insieme. Se puoi, scrivi nelle
+note anche che cosa hai sentito.
+
+---
+
+## 5. Installazione su Mac
+
+### Metodo consigliato: installer (richiede Python)
+1. Se non hai Python 3.10 o più recente:
+   - scarica da **python.org → Downloads → macOS** l'installer "macOS 64-bit universal2";
+   - installalo (doppio clic, avanti avanti);
+   - l'installer di Phase Aligner apre la pagina giusta se Python manca.
+2. Estrai lo zip di Phase Aligner (per esempio in Download).
+3. Apri la cartella `mac` e fai **tasto destro → Apri** su **`Installa Phase Aligner.command`**,
+   poi conferma "Apri".
+   - Il tasto destro serve solo la prima volta: il file non è firmato da Apple e il doppio
+     clic verrebbe bloccato da Gatekeeper.
+   - Se macOS dice comunque che non può aprirlo: **Impostazioni di Sistema → Privacy e
+     sicurezza**, in basso **"Apri comunque"**.
+4. Si apre il Terminale e l'installazione procede da sola (serve internet per scaricare le
+   librerie; la prima volta richiede 1–3 minuti). Alla fine si apre la cartella Applicazioni
+   con **Phase Aligner**.
+5. Puoi trascinare l'app nel Dock.
+
+Cosa viene installato, tutto nel tuo utente e senza password di amministratore:
+- `~/Applications/Phase Aligner.app`
+- `~/Library/Application Support/PhaseAligner/`: programma, ambiente Python isolato e log
+  (`log.txt`)
+
+**Aggiornare:** estrai la nuova versione e riesegui l'installer.
+**Disinstallare:** `Disinstalla Phase Aligner.command` (stesso procedimento con tasto
+destro → Apri). I WAV esportati non vengono toccati.
+
+### Metodo alternativo: app autonoma (senza Python sul Mac di destinazione)
+Su un Mac con Python, dalla cartella del progetto, nel Terminale:
+```bash
+bash mac/build_standalone.sh
+```
+Crea `dist/Phase Aligner.app` e un `.dmg`. L'app è più pesante (~200 MB), non è firmata
+(primo avvio con tasto destro → Apri) e funziona sull'architettura del Mac su cui la crei:
+Apple Silicon oppure Intel.
+
+---
+
+## 6. Installazione su Windows
+
+Funziona su Windows 10 e 11, con le stesse funzioni della versione Mac.
+
+1. Se non hai Python 3.10 o più recente: da **python.org → Downloads → Windows** scarica
+   "Windows installer (64-bit)". Durante l'installazione **spunta "Add python.exe to PATH"**.
+2. Estrai lo zip (tasto destro → "Estrai tutto...").
+3. Apri la cartella `windows` e fai doppio clic su **`Installa Phase Aligner.bat`**.
+   - Se compare "Windows ha protetto il PC": **Ulteriori informazioni → Esegui comunque**.
+     Succede perché lo script non è firmato.
+4. Si apre una finestra blu/nera e l'installazione procede da sola (serve internet; la prima
+   volta 1–3 minuti). Alla fine trovi **Phase Aligner** sul Desktop e nel menu Start.
+
+Cosa viene installato, tutto nel tuo utente e senza diritti di amministratore:
+- `%LOCALAPPDATA%\PhaseAligner\`: programma, ambiente Python isolato e log (`log.txt`)
+- i collegamenti "Phase Aligner" sul Desktop e nel menu Start
+
+**Aggiornare:** estrai la nuova versione e riesegui l'installer.
+**Disinstallare:** `Disinstalla Phase Aligner.bat`. I WAV esportati non vengono toccati.
+
+**App autonoma (senza Python sul PC di destinazione):** su un PC con Python fai doppio clic su
+`windows\build_standalone.bat`. Crea la cartella `dist\Phase Aligner\` con
+`Phase Aligner.exe`: copia tutta la cartella sul PC dove ti serve.
+
+---
+
+## 7. Scaricare da GitHub
+
+Se il progetto è su GitHub, dalla pagina del repository: **Code → Download ZIP**, poi segui
+l'installazione per Mac o per Windows qui sopra. Per aggiornare scarica di nuovo lo zip e
+riesegui l'installer.
+
+---
+
+## 8. Riga di comando (facoltativa)
+
+L'installer crea anche il comando. Su Mac:
+```bash
+~/Library/Application\ Support/PhaseAligner/bin/phase-align --help
+```
+Su Windows (Prompt dei comandi):
+```
+"%LOCALAPPDATA%\PhaseAligner\bin\phase-align.cmd" --help
+```
+Esempi:
+```bash
+phase-align CARTELLA --list
+phase-align CARTELLA -r Snare_Top -m drums --stereo-link -x Click
+phase-align CARTELLA -r Guitar_DI -m guitar-bass --spectral-phase
+phase-align CARTELLA -r Snare_Top --pick Room_L=2 --lag Kick_Out=1.2ms
+phase-align CARTELLA -r Snare_Top --share-report
+```
+L'output va in `CARTELLA/aligned_output/`. Tutte le opzioni sono nel `README.md`.
+
+---
+
+## 9. Problemi comuni
+
+| Problema | Cosa fare |
+|---|---|
+| "sample rate diverso" / "lunghezza diversa" | riesporta tutte le tracce con stesso inizio/fine e stesso sample rate |
+| Uno shift enorme (decine di ms) su un close mic | probabilmente ha agganciato il bleed: scegli un picco alternativo, alza il gate anti-bleed o cambia Reference |
+| "STIMA SCARTATA" su Kick Sub / tracce molto basse | è normale: lascia com'è, oppure inserisci un lag manuale |
+| "picchi periodici" su chitarra/basso | scegli il picco con il ritardo plausibile (pochi ms) e verifica con A/B |
+| Gli overhead si "spostano" di lato | attiva Stereo link (o controlla che i nomi abbiano L/R) |
+| Avviso clipping | attiva "scrivilo in float 32", oppure abbassa la traccia nella DAW prima di esportare |
+| L'app non si apre | guarda il log e mandamelo: Mac `~/Library/Application Support/PhaseAligner/log.txt`, Windows `%LOCALAPPDATA%\PhaseAligner\log.txt` |
+| Windows: "Python non trovato" anche dopo averlo installato | reinstalla Python spuntando "Add python.exe to PATH", poi riesegui l'installer |
+| La pagina non risponde | chiudi la scheda e riapri l'app dall'icona |
