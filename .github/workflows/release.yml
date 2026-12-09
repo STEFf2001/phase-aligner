@@ -44,7 +44,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-latest, arch: arm64, optional: false }
+          # entrambe facoltative: GitHub a volte non ha Mac liberi; basta che una riesca
+          # (l'app Intel funziona anche sui Mac Apple Silicon tramite Rosetta)
+          - { runner: macos-latest, arch: arm64, optional: true }
           - { runner: macos-15-intel, arch: x86_64, optional: true }
     steps:
       - uses: actions/checkout@v4
@@ -198,7 +200,12 @@ jobs:
         with:
           path: release
           merge-multiple: true
-      - run: ls -la release
+      - name: Controllo file
+        run: |
+          ls -la release
+          ls release/*.dmg >/dev/null || { echo "::error::nessuna app Mac costruita"; exit 1; }
+          ls release/*-windows-setup.exe >/dev/null
+          ls release/*-mac-arm64.dmg >/dev/null 2>&1 || echo "::warning::manca la build Apple Silicon (Mac di GitHub occupati): rilancia il job fallito per aggiungerla"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.release.tag_name }}

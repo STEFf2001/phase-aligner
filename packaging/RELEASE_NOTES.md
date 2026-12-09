@@ -8,6 +8,8 @@
 | Windows senza installazione | `PhaseAligner-…-windows-portable.zip` |
 
 Non serve installare Python: è tutto incluso.
+Se il file `mac-arm64` non c'è, usa quello `mac-x86_64`: funziona anche sui Mac con chip Apple
+(al primo avvio macOS può chiedere di installare Rosetta: conferma).
 Per sapere che Mac hai: menu  → Informazioni su questo Mac → "Chip" (Apple) oppure "Processore" (Intel).
 
 ## Mac
