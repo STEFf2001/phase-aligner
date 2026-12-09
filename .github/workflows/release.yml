@@ -26,6 +26,7 @@ jobs:
   test:
     name: Test (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -37,6 +38,7 @@ jobs:
   build-mac:
     name: App Mac (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
@@ -81,6 +83,7 @@ jobs:
   build-windows:
     name: App Windows
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -140,6 +143,7 @@ jobs:
   installer-scripts:
     name: Installer con Python (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -187,6 +191,7 @@ jobs:
     if: github.event_name == 'release'
     needs: [test, build-mac, build-windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
