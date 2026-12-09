@@ -342,9 +342,10 @@ class PeakCandidate:
     polarity_inverted: bool         # polarita' che massimizza la correlazione a quel lag
     corr_if_applied: float          # Phase Correlation Score (intero file) se si sceglie questo picco
     offset_from_main_ms: float      # distanza dal picco principale
+    note: str = ""                  # es. "PHAT puro": stima alternativa dello stesso picco
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "rank": self.rank,
             "lag_samples": round(self.lag_samples, 4),
             "lag_ms": round(self.lag_ms, 4),
@@ -354,6 +355,9 @@ class PeakCandidate:
             "corr_if_applied": round(self.corr_if_applied, 4),
             "offset_from_main_ms": round(self.offset_from_main_ms, 4),
         }
+        if self.note:
+            d["note"] = self.note
+        return d
 
 
 @dataclass
@@ -378,6 +382,7 @@ class AlignmentResult:
     periodicity_ms: float | None = None     # periodo rilevato tra i picchi (riff/armoniche), se presente
     lags: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
     curve: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
+    lag_samples_phat: float | None = None   # picco della sola curva PHAT (stadio A del raffinamento)
 
     @property
     def correction_samples(self) -> float:
@@ -390,6 +395,7 @@ class AlignmentResult:
             "lag_samples": round(self.lag_samples, 4),
             "lag_samples_int": self.lag_samples_int,
             "lag_samples_parabolic": round(self.lag_samples_parabolic, 4),
+            "lag_samples_phat": None if self.lag_samples_phat is None else round(self.lag_samples_phat, 4),
             "lag_ms": round(self.lag_ms, 4),
             "lag_cm": round(self.lag_cm, 2),
             "correction_samples": round(self.correction_samples, 4),
@@ -425,9 +431,12 @@ def _peak_to_sidelobe(lags: np.ndarray, curve: np.ndarray, peak_idx: int,
     return float(mag[peak_idx] / side) if side > 0 else float("inf")
 
 
+PHAT_DISAGREE_SAMPLES = 1.0   # oltre questa distanza stima fine e picco PHAT "non concordano"
+
+
 def _refine_peak(cs: _CrossSpectra, lags: np.ndarray, curve: np.ndarray, i_pk: int,
-                 lag_lo: int, lag_hi: int, refine: str) -> tuple[float, float]:
-    """Raffina un picco intero: restituisce (lag_finale, lag_parabolico)."""
+                 lag_lo: int, lag_hi: int, refine: str) -> tuple[float, float, float]:
+    """Raffina un picco intero: restituisce (lag_finale, lag_parabolico, lag_stadio_A)."""
     mag = np.abs(curve)
     k_int = int(lags[i_pk])
     if 0 < i_pk < len(lags) - 1:
@@ -435,7 +444,7 @@ def _refine_peak(cs: _CrossSpectra, lags: np.ndarray, curve: np.ndarray, i_pk: i
     else:
         para = float(k_int)
     if refine != "sinc":
-        return float(para), float(para)
+        return float(para), float(para), float(para)
 
     def _brent(g, lo, hi, sign):
         res = minimize_scalar(lambda t: -sign * _corr_at(g, cs.nfft, t), bounds=(lo, hi),
@@ -460,8 +469,8 @@ def _refine_peak(cs: _CrossSpectra, lags: np.ndarray, curve: np.ndarray, i_pk: i
     if 0 < j < len(grid) - 1:
         t_soft = _brent(cs.g_refine, grid[j - 1], grid[j + 1], sign_r)
         if abs(t_soft - t_phat) <= 3.5:
-            return t_soft, float(para)
-    return t_phat, float(para)
+            return t_soft, float(para), t_phat
+    return t_phat, float(para), t_phat
 
 
 class _FullCorrelation:
@@ -565,7 +574,7 @@ def analyze_pair(ref: np.ndarray, tgt: np.ndarray, sample_rate: int, *,
     at_edge = i_pk <= 1 or i_pk >= len(lags) - 2
 
     # 1-2) parabolica + raffinamento sub-sample
-    lag, para = _refine_peak(cs, lags, curve, i_pk, lag_lo, lag_hi, refine)
+    lag, para, lag_phat = _refine_peak(cs, lags, curve, i_pk, lag_lo, lag_hi, refine)
 
     # 3) polarita' = segno della cross-correlazione standard al lag rilevato
     r_std = _corr_at(cs.g_raw, cs.nfft, lag)
@@ -598,7 +607,7 @@ def analyze_pair(ref: np.ndarray, tgt: np.ndarray, sample_rate: int, *,
             if i == i_pk:
                 c_lag = lag
             else:
-                c_lag, _ = _refine_peak(cs, lags, curve, i, lag_lo, lag_hi, refine)
+                c_lag, _, _ = _refine_peak(cs, lags, curve, i, lag_lo, lag_hi, refine)
             c_inv = bool(_corr_at(cs.g_raw, cs.nfft, c_lag) < 0)
             if i == i_pk:
                 c_inv = inverted
@@ -611,7 +620,22 @@ def analyze_pair(ref: np.ndarray, tgt: np.ndarray, sample_rate: int, *,
                 strength=float(mag[i] / mag[i_pk]) if mag[i_pk] > 0 else 0.0,
                 polarity_inverted=c_inv, corr_if_applied=float(c_corr),
                 offset_from_main_ms=samples_to_ms(c_lag - lag, sample_rate)))
-        t = detect_periodicity(lag, [c.lag_samples for c in alternatives[1:]],
+        # la stima fine (pesatura morbida) si e' allontanata dal picco PHAT puro:
+        # i due criteri non concordano (tipico di microfoni con risposte diverse),
+        # quindi il picco PHAT puro diventa un'alternativa selezionabile (#2)
+        if abs(lag - lag_phat) > PHAT_DISAGREE_SAMPLES:
+            p_inv = bool(_corr_at(cs.g_raw, cs.nfft, lag_phat) < 0)
+            alternatives.insert(1, PeakCandidate(
+                rank=2, lag_samples=lag_phat, lag_ms=samples_to_ms(lag_phat, sample_rate),
+                lag_cm=samples_to_cm(lag_phat, sample_rate),
+                strength=float(abs(_corr_at(cs.g_phat, cs.nfft, lag_phat)) / mag[i_pk]) if mag[i_pk] > 0 else 0.0,
+                polarity_inverted=p_inv,
+                corr_if_applied=float(full(lag_phat) * (-1.0 if p_inv else 1.0)),
+                offset_from_main_ms=samples_to_ms(lag_phat - lag, sample_rate),
+                note="PHAT puro"))
+            for r, c in enumerate(alternatives, start=1):
+                c.rank = r
+        t = detect_periodicity(lag, [c.lag_samples for c in alternatives[1:] if not c.note],
                                min_period=ms_to_samples(2.0, sample_rate))
         periodicity = None if t is None else samples_to_ms(t, sample_rate)
 
@@ -620,6 +644,7 @@ def analyze_pair(ref: np.ndarray, tgt: np.ndarray, sample_rate: int, *,
         lag_samples=lag,
         lag_samples_int=k_int,
         lag_samples_parabolic=float(para),
+        lag_samples_phat=float(lag_phat),
         lag_ms=samples_to_ms(lag, sample_rate),
         lag_cm=samples_to_cm(lag, sample_rate),
         polarity_inverted=inverted,

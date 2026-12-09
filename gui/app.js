@@ -71,7 +71,7 @@ function renderTracks() {
     let pickOpts = `<option value="1">#1 (principale)</option>`;
     if (det && det.alternatives && det.alternatives.length) {
       pickOpts = det.alternatives.map((a) =>
-        `<option value="${a.rank}" title="corr ${fmtSigned(a.corr_if_applied, 2)}">#${a.rank} · ${a.lag_ms.toFixed(3)} ms</option>`).join("");
+        `<option value="${a.rank}" title="corr ${fmtSigned(a.corr_if_applied, 2)}">#${a.rank} · ${a.lag_ms.toFixed(3)} ms${a.note ? " · " + esc(a.note) : ""}</option>`).join("");
     }
     tr.innerHTML = `
       <td><input type="radio" name="ref" ${isRef ? "checked" : ""}></td>
@@ -272,7 +272,7 @@ function renderResults() {
         const b = document.createElement("button");
         b.className = a.rank === c0.chosen_rank ? "chosen" : "";
         b.title = `forza ${a.strength.toFixed(2)} · polarità ${a.polarity_deg}° · offset ${fmtSigned(a.offset_from_main_ms)} ms`;
-        b.textContent = `#${a.rank}  ${a.lag_ms.toFixed(3)} ms  corr ${fmtSigned(a.corr_if_applied, 2)}`;
+        b.textContent = `#${a.rank}  ${a.lag_ms.toFixed(3)} ms  corr ${fmtSigned(a.corr_if_applied, 2)}` + (a.note ? `  (${a.note})` : "");
         b.onclick = () => choosePeak(t.name, a.rank);
         pk.appendChild(b);
       }

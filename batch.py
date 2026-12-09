@@ -384,6 +384,12 @@ def analyze_session(tracks: list[AudioTrack], cfg: SessionConfig) -> Session:
                 warns.append(f"{pre}picchi periodici ogni {m.result.periodicity_ms:.2f} ms "
                              f"(~{1000.0 / m.result.periodicity_ms:.1f} Hz: segnale tonale, riff o "
                              "armoniche stazionarie): verifica il picco scelto o restringi la lag window")
+            ph = next((c for c in alts if c.note == "PHAT puro"), None)
+            if ph is not None and m.track not in picks and ph.corr_if_applied >= alts[0].corr_if_applied - 0.02:
+                warns.append(f"{pre}due stime del ritardo non concordano: {alts[0].lag_samples:.2f} smp "
+                             f"(stima fine, usata) e {ph.lag_samples:.2f} smp (picco PHAT puro, #{ph.rank}, "
+                             f"corr {ph.corr_if_applied:+.3f}); succede con microfoni dal suono molto diverso: "
+                             f"confronta a orecchio scegliendo il picco #{ph.rank}")
             if cfg.peak_select == "phat" and m.track not in picks and len(alts) > 1:
                 main = alts[0]
                 w_lo, w_hi = m.result.lag_window_samples
@@ -495,6 +501,12 @@ def analyze_session(tracks: list[AudioTrack], cfg: SessionConfig) -> Session:
                     warns.append(f"all-pass: la sezione del 1° ordine porta a -180° la fase sopra "
                                  f"~{10 * f1:.0f} Hz, cioe' inverte la polarita' dei transienti "
                                  "rispetto alle basse: verifica il risultato a orecchio")
+                lo, hi = f_rng
+                edge = [x for x in sp_res.sections if x.f0_hz <= lo * 1.01 or x.f0_hz >= hi * 0.99]
+                if edge:
+                    warns.append(f"all-pass: {edge[0].label()} e' al limite del range {lo:.0f}-{hi:.0f} Hz "
+                                 "(l'ottimo potrebbe essere fuori): prova ad allargare il range in Avanzate "
+                                 "e confronta a orecchio")
         after = [al.phase_correlation(ref_mono, al.to_mono(y)) for y in aligned]
 
         unreliable = bool(members) and all(m.result.peak_to_sidelobe < lowpsr or m.result.at_window_edge
@@ -732,7 +744,8 @@ def format_report_text(session: Session) -> str:
                 mark = ">" if c.rank == m.chosen_rank else " "
                 alt_lines.append(f"  {mark}#{c.rank}  {c.lag_samples:10.3f} smp  {c.lag_ms:8.3f} ms  "
                                  f"{c.offset_from_main_ms:+8.3f} ms  forza {c.strength:4.2f}  "
-                                 f"{'180' if c.polarity_inverted else '  0'}°  corr {c.corr_if_applied:+.3f}")
+                                 f"{'180' if c.polarity_inverted else '  0'}°  corr {c.corr_if_applied:+.3f}"
+                                 + (f"  ({c.note})" if c.note else ""))
     if alt_lines:
         head += ["", "PICCHI ALTERNATIVI (> = scelto; --pick FILE=N per cambiarlo; "
                  "offset rispetto al #1)"] + alt_lines

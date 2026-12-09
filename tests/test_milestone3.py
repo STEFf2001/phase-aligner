@@ -279,3 +279,21 @@ def test_cli_milestone3_options(sessions, tmp_path, capsys):
     assert names["Snare_Bottom.wav"]["peak_selection"] == "manuale"
     assert align_cli.main([str(sessions["drums"]), "-r", "Snare_Top", "--pick", "Room"]) == 2
     assert align_cli.main([str(sessions["drums"]), "-r", "Snare_Top", "--lag", "Room=3"]) == 2
+
+
+def test_phat_disagreement_becomes_alternative(monkeypatch):
+    """Se stima fine e picco PHAT puro non concordano, il PHAT puro diventa il #2 selezionabile."""
+    import aligner as al_mod
+    import batch as b_mod
+    sr = 48000
+    n = sr * 3
+    bursts = synth.make_guitar_bursts(sr, 3.0, seed=4)
+    ref = synth.render(bursts, sr, n, 0.0)
+    tgt = synth.render(bursts, sr, n, 12.3) + synth.noise(n, 1e-4, seed=2)
+    monkeypatch.setattr(al_mod, "PHAT_DISAGREE_SAMPLES", -1.0)   # forza il caso
+    r = al_mod.analyze_pair(ref, tgt, sr, lag_min_ms=-5, lag_max_ms=10, n_alternatives=3)
+    assert len(r.alternatives) <= 4          # il PHAT puro si aggiunge, non sostituisce
+    assert [c.rank for c in r.alternatives] == list(range(1, len(r.alternatives) + 1))
+    ph = r.alternatives[1]
+    assert ph.note == "PHAT puro" and abs(ph.lag_samples - r.lag_samples_phat) < 1e-9
+    assert r.to_dict()["alternatives"][1]["note"] == "PHAT puro"
