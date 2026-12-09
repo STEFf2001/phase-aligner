@@ -1,12 +1,20 @@
 # Build delle app autonome per Mac e Windows, test su macchine vere e pubblicazione della Release.
-# Parte da sola quando si crea un tag "v*" (es. v0.5.0); si puo' avviare anche a mano
-# (Actions -> Build e Release -> Run workflow): in quel caso costruisce e testa senza pubblicare.
+# - push su main (o avvio manuale da Actions -> Run workflow): costruisce e prova, non pubblica;
+# - Release pubblicata dalla pagina GitHub (Releases -> Draft a new release, tag es. v0.5.0):
+#   costruisce, prova e allega alla Release i .dmg, l'installer .exe e lo zip portatile.
 name: Build e Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths-ignore: ["**.md"]
+  release:
+    types: [published]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -176,7 +184,7 @@ jobs:
 
   release:
     name: Pubblica la Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release'
     needs: [test, build-mac, build-windows]
     runs-on: ubuntu-latest
     steps:
@@ -188,6 +196,7 @@ jobs:
       - run: ls -la release
       - uses: softprops/action-gh-release@v2
         with:
-          name: Phase Aligner ${{ github.ref_name }}
+          tag_name: ${{ github.event.release.tag_name }}
           body_path: packaging/RELEASE_NOTES.md
           files: release/*
+          fail_on_unmatched_files: true
