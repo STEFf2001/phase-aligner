@@ -218,7 +218,11 @@ jobs:
 
   release:
     name: Pubblica la Release
-    if: needs.version.outputs.publish == 'true'
+    # i Mac sono facoltativi anche quando GitHub annulla il job per mancanza di macchine libere:
+    # basta un .dmg (controllato sotto), mentre test e Windows devono riuscire
+    if: >-
+      always() && needs.version.outputs.publish == 'true' &&
+      needs.test.result == 'success' && needs.build-windows.result == 'success'
     needs: [version, test, build-mac, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 45
