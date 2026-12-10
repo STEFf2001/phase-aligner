@@ -390,3 +390,17 @@ def test_standard_session_different_lengths(edited_dir):
     s = batch.analyze_session(tracks, batch.SessionConfig(reference="Snare Top.wav"))
     assert s.frames == 12 * SR and s.timeline.used_bwf
     assert shift_ms(s, "Snare Bottom.wav") == pytest.approx(-0.30, abs=0.05)
+
+
+@pytest.mark.parametrize("stem,cat,group,role", [
+    ("02_SnareUp", "snare", "Rullante", "top"), ("03_SnareDown", "snare", "Rullante", "bottom"),
+    ("05_ChinaCymbal", "cymbal", "China", "main"), ("07_DrumsRoom", "ambience", "Ambienti", "room"),
+    ("06_Overheads", "ambience", "Ambienti", "oh"), ("04_HiHat", "cymbal", "HH", "main"),
+    ("08_Tom1", "tom", "Tom 1", "main"), ("snaretop", "snare", "Rullante", "top"),
+    ("KickIn", "kick", "Kick", "in"), ("KickOut", "kick", "Kick", "out"),
+    ("FloorTom", "tom", "Floor", "main"),
+])
+def test_classify_camelcase_and_glued(stem, cat, group, role):
+    info = kit.classify_by_name(stem)
+    assert info is not None, stem
+    assert (info.category, info.group, info.role) == (cat, group, role)

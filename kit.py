@@ -177,11 +177,35 @@ _BOTTOM = {"bottom", "bot", "btm", "under", "down", "bt", "dn", "low"}
 _TOP = {"top", "up", "tp"}
 
 
+_ROLE_WORDS = {"in", "out", "inside", "outside", "front", "reso", "sub", "top", "up", "bottom", "bot",
+               "btm", "down", "dn", "under", "main", "mono", "stereo", "l", "r", "left", "right",
+               "close", "far", "hi", "lo", "high", "low", "drums", "drum", "kit"}
+
+
+def _vocab() -> set[str]:
+    return _AMB | _KICK | _SNARE | _TOM | _CYM | _ROLE_WORDS
+
+
+def _split_glued(tok: str, vocab: set[str]) -> list[str]:
+    """'snareup' -> ['snare', 'up'], 'kickin' -> ['kick', 'in'] (parole incollate)."""
+    if tok in vocab or tok.isdigit() or len(tok) < 4:
+        return [tok]
+    for i in range(len(tok) - 1, 1, -1):
+        head, tail = tok[:i], tok[i:]
+        if head in vocab and len(head) >= 3:
+            rest = _split_glued(tail, vocab)
+            if all(r in vocab or r.isdigit() for r in rest):
+                return [head] + rest
+    return [tok]
+
+
 def _tokens(stem: str) -> list[str]:
-    s = stem.lower()
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", stem)          # CamelCase: SnareUp -> Snare Up
+    s = s.lower()
     s = re.sub(r"[_\-.()\[\]]+", " ", s)
     s = re.sub(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])", " ", s)
-    toks = s.split()
+    vocab = _vocab()
+    toks = [w for t in s.split() for w in _split_glued(t, vocab)]
     # "hi hat", "bass drum", "sub kick", "over head" -> una parola
     joined = []
     i = 0
@@ -233,8 +257,8 @@ def classify_by_name(stem: str) -> KitTrackInfo | None:
         role = "bottom" if st & _BOTTOM else ("top" if st & _TOP else "main")
         return KitTrackInfo(stem, "tom", label, role)
     if st & _CYM or "hi" in st and "hat" in st:
-        label = "HH" if st & {"hh", "hat", "hats", "hihat", "charleston", "hhat"} else \
-            ("Ride" if "ride" in st else stem)
+        label = "HH" if st & {"hh", "hat", "hats", "hihat", "charleston", "hhat"} else next(
+            (w.capitalize() for w in ("ride", "china", "crash", "splash", "stack") if w in st), "Piatti")
         return KitTrackInfo(stem, "cymbal", label, "main")
     return None
 

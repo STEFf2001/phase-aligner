@@ -28,6 +28,11 @@ Per sapere che Mac hai: menu  → Informazioni su questo Mac → "Chip" (Apple) 
    **Phase Aligner** nel menu Start e, se l'hai scelto, sul Desktop.
 3. Per disinstallarlo: Impostazioni → App → Phase Aligner → Disinstalla.
 
+## Novità della 0.6.2
+- Kit mode: riconosce i nomi scritti attaccati o con le maiuscole interne (`SnareUp`,
+  `SnareDown`, `ChinaCymbal`, `DrumsRoom`, `KickIn`, `snaretop`…). Prima questi file finivano in
+  gruppi sbagliati e il rullante sopra/sotto non veniva allineato.
+
 ## Novità della 0.6.1
 - Le tracce possono avere **lunghezze diverse**: le più corte vengono allungate con silenzio fino
   alla fine della più lunga, e tutti i file esportati hanno quella lunghezza.
