@@ -85,7 +85,10 @@ python align_cli.py CARTELLA --kit [--anchor snare|kick|kick+snare] [--keep-ambi
        [--group "Track 09=Ambienti"] [--no-link] [--show-groups]
 python align_cli.py CARTELLA --preset layering [--amps-only] [--spectral-max-sections 4] [--max-smear-ms 1.5]
 ```
-- `kit.py`: gruppi da nome/audio/utente → allineamento interno a ogni gruppo (finestre sugli attacchi
+- `classify.py`: cosa c'e' in ogni traccia, dall'audio dell'intera sessione (ambienti = sentono tutto,
+  stessi colpi = stesso strumento, polarita' per il microfono sotto, spettro/decadimento/intonazione);
+  il nome e' solo un indizio, le proposte incerte vanno confermate (GUI) o date con `--group` (CLI).
+- `kit.py`: gruppi da audio (+ nome) o utente → allineamento interno a ogni gruppo (finestre sugli attacchi
   dello strumento, picco a miglior correlazione) → ambienti all'ancoraggio (o fermi) → collegamento in
   blocco dei gruppi a ciascun overhead (colpi propri: rientro e code scartati) → protezione sulle basse
   valutata sul risultato finale (contributo di ogni passo, 63/125/250 Hz) → criterio di successo.

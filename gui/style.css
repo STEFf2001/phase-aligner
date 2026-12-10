@@ -112,3 +112,9 @@ body.kit .nokit { display: none; }
 .tl { position: relative; height: 8px; min-width: 150px; background: #f1f3f6; border-radius: 4px; margin: 2px 0 3px; }
 .tl-file { position: absolute; top: 0; bottom: 0; background: #d5dae2; border-radius: 4px; }
 .tl-audio { position: absolute; top: 1px; bottom: 1px; background: #2b7bba; border-radius: 3px; }
+tr.unsure td { background: #fff6e0; }
+tr.unsure td.kitcol select { outline: 2px solid #e0a526; }
+button.confirm { margin-top: 3px; }
+button.solo { min-width: 26px; }
+button.solo.active { background: var(--blue); color: #fff; }
+.gnote { max-width: 220px; }

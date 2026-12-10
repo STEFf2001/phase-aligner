@@ -478,6 +478,21 @@ def make_handler(state: AppState, token: str, server_ref: dict):
                 return self._error("parametri audio non validi")
             self._send(200, preview_audio(state, kind, which, track), "audio/wav")
 
+        def api_get_track(self, q):
+            """Ascolto in solo di un file caricato, cosi' com'e' (solo attenuato se clippa)."""
+            name = unquote((q.get("name") or [""])[0])
+            with state.lock:
+                t = state.tracks.get(name)
+                if t is None:
+                    raise audio_io.SessionError(f"{name}: file non caricato")
+                key = ("solo", name)
+                if key not in state.audio_cache:
+                    peak = float(np.max(np.abs(t.data))) if t.data.size else 0.0
+                    g = min(1.0, 0.891 / peak) if peak > 0 else 1.0
+                    state.audio_cache[key] = _wav16(t.data * g, t.sample_rate)
+                body = state.audio_cache[key]
+            self._send(200, body, "audio/wav")
+
         def _require_session(self) -> batch.Session:
             if state.session is None:
                 raise audio_io.SessionError("Esegui prima l'analisi")

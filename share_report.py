@@ -27,6 +27,7 @@ import numpy as np
 import aligner as al
 import batch
 import diagnostics as dg
+import kit
 from version import APP_NAME, __version__
 
 
@@ -122,8 +123,7 @@ def build_markdown(session: batch.Session, diag: dict, user_notes: str = "") -> 
             L.append(f"| {g.label} | {g.reference or '-'} | {', '.join(g.tracks)} | {link} |")
         L += ["", "Gruppi riconosciuti:", ""]
         for nm, info in k.infos.items():
-            L.append(f"- {nm}: {info.group} ({info.category}, {info.source}"
-                     + (f" {info.confidence:.0%}" if info.source == "audio" else "") + ")")
+            L.append(f"- {nm}: {info.group} ({info.category}, {kit.describe_source(info)})")
     L += ["", "## Somma di tutte le tracce: guadagno per ottava (dopo - prima, dB)",
           "Positivo = la somma e' piu' piena dopo l'allineamento (meno cancellazioni).", "",
           "| " + " | ".join(f"{k} Hz" for k in diag["octave_gain_db"]) + " |",

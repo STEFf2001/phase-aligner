@@ -30,7 +30,7 @@
       <thead><tr>
         <th class="nokit" title="Traccia di riferimento: non viene mai modificata">Ref</th>
         <th>File</th><th>Formato</th><th title="Posizione sulla timeline comune: grigio = file, colore = dove c'è audio">Posizione / audio</th>
-        <th class="kitcol" title="Kit mode: gruppo riconosciuto (dal nome o dall'audio); correggilo dal menu">Gruppo</th>
+        <th class="kitcol" title="Kit mode: gruppo proposto ascoltando l'audio (il nome del file è solo un indizio). Le tracce incerte vanno confermate; le scelte vengono ricordate per i file con lo stesso nome">Gruppo</th>
         <th title="Polarità: automatica oppure forzata">Polarità</th>
         <th class="nokit" title="Picco della correlazione da usare (dopo l'analisi)">Picco</th>
         <th class="nokit" title="Ritardo manuale da compensare, es. 3.1ms, 149smp, 106cm">Lag manuale</th>
@@ -40,6 +40,8 @@
     </table>
     <div id="timeline-info" class="muted small"></div>
     <div id="pairs-info" class="muted"></div>
+    <div id="confirm-info" class="warn hidden"></div>
+    <div class="row-right"><button id="btn-confirm-all" class="small hidden">Conferma tutti i gruppi proposti</button></div>
     <div class="row-right"><button id="btn-clear" class="ghost small hidden">Rimuovi tutti</button></div>
   </section>
 

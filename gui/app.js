@@ -11,6 +11,17 @@ const S = {
 };
 const WF = () => $("#workflow").value;
 
+// gruppi scelti o confermati dall'utente, ricordati per nome del file (stessa batteria, canzone dopo)
+const MEM_KEY = "pa_kit_groups";
+const Mem = {
+  load() { try { return JSON.parse(localStorage.getItem(MEM_KEY) || "{}"); } catch (e) { return {}; } },
+  set(name, group) {
+    const m = this.load();
+    if (group && group !== "auto") m[name] = group; else delete m[name];
+    try { localStorage.setItem(MEM_KEY, JSON.stringify(m)); } catch (e) {}
+  },
+};
+
 // ------------------------------------------------------------------ API
 async function api(path, opts = {}) {
   const headers = Object.assign({ "X-Token": TOKEN }, opts.headers || {});
@@ -44,7 +55,10 @@ async function refreshState() {
   if (!$("#export-dest").value) $("#export-dest").value = st.default_export;
   const names = S.tracks.map((t) => t.name);
   if (!names.includes(S.reference)) S.reference = guessReference(names);
-  for (const n of names) if (!S.per[n]) S.per[n] = { polarity: "auto", exclude: false, pick: 1, manual_lag: "", group: "auto" };
+  const mem = Mem.load();
+  for (const n of names) if (!S.per[n]) {
+    S.per[n] = { polarity: "auto", exclude: false, pick: 1, manual_lag: "", group: mem[n] || "auto", remembered: !!mem[n] };
+  }
   for (const n of Object.keys(S.per)) if (!names.includes(n)) delete S.per[n];
   const c = $("#consistency");
   c.textContent = st.consistency_error || "";
@@ -52,7 +66,7 @@ async function refreshState() {
   if (WF() === "kit") await refreshGroups(); else renderTracks();
 }
 
-// Kit mode: gruppi riconosciuti dal server (nome del file, poi audio; la scelta utente vince)
+// Kit mode: gruppi proposti dal server (dall'audio, il nome e' solo un indizio; la scelta utente vince)
 async function refreshGroups() {
   const groups = {};
   for (const [n, p] of Object.entries(S.per)) if (p.group && p.group !== "auto") groups[n] = p.group;
@@ -76,6 +90,94 @@ function applyWorkflow() {
     renderTracks();
   } else renderTracks();
 }
+
+// proposta del server -> voce del menu Gruppo (per confermarla con un clic)
+function choiceFor(ki) {
+  if (!ki) return "auto";
+  const c = S.groupChoices;
+  switch (ki.category) {
+    case "kick": return { in: "Kick In", out: "Kick Out", sub: "Kick Sub" }[ki.role] || "Kick";
+    case "snare": return { top: "Rullante sopra", bottom: "Rullante sotto" }[ki.role] || "Rullante";
+    case "ambience": return "Ambienti";
+    case "cymbal": return "Piatti";
+    case "excluded": return "Escludi";
+    case "tom": return c.includes(ki.group) ? ki.group : (/floor/i.test(ki.group) ? "Floor" : "Tom 1");
+    default: return "Altro";
+  }
+}
+const needsConfirm = (n) => WF() === "kit" && S.per[n] && S.per[n].group === "auto"
+  && S.kitInfo[n] && S.kitInfo[n].needs_confirm;
+const unconfirmed = () => S.tracks.map((t) => t.name).filter(needsConfirm);
+
+function setGroup(name, group) {
+  const p = S.per[name];
+  p.group = group; p.remembered = false;
+  Mem.set(name, group);
+}
+
+function groupNote(name) {
+  const p = S.per[name], ki = S.kitInfo[name];
+  if (p.group !== "auto") return p.remembered ? "ricordato dall'ultima volta" : "scelto da te";
+  if (!ki) return "";
+  const pct = Math.round(ki.confidence * 100) + "%";
+  if (ki.needs_confirm && ki.reason) return `${ki.reason} · ${pct}`;
+  let t = { "audio+nome": `dall'audio, il nome concorda · ${pct}`, audio: `dall'audio · ${pct}`,
+            nome: `solo dal nome · ${pct}` }[ki.source] || ki.source;
+  return t;
+}
+
+// etichetta leggibile della proposta (un piatto senza nome riconoscibile = "Piatti")
+function proposalLabel(name) {
+  const ki = S.kitInfo[name];
+  if (!ki) return "";
+  const stem = name.replace(/\.[^.]+$/, "");
+  if (ki.category === "cymbal" && ki.group === stem) return "Piatti";
+  if (ki.category === "other" && ki.group === stem) return "Altro";
+  if (ki.category === "kick" || ki.category === "snare") return choiceFor(ki);
+  return ki.group;
+}
+
+function updateAnalyzeButton() {
+  const todo = unconfirmed();
+  $("#btn-analyze").disabled = S.tracks.length < 2 || S.busy || todo.length > 0;
+  const info = $("#confirm-info");
+  info.classList.toggle("hidden", !todo.length);
+  $("#btn-confirm-all").classList.toggle("hidden", !todo.length);
+  if (todo.length) {
+    info.textContent = `${todo.length === 1 ? "Una traccia da confermare" : todo.length + " tracce da confermare"}`
+      + ` (evidenziate): ascoltale con ▶ e scegli il gruppo, oppure conferma la proposta. `
+      + `Analizza si sblocca quando sono tutte confermate.`;
+    if (!S.busy) $("#analyze-status").textContent = "";
+  }
+}
+
+// ascolto in solo di un file caricato (prima dell'analisi)
+const Solo = {
+  el: null, name: null,
+  toggle(name) {
+    if (!this.el) {
+      this.el = new Audio();
+      this.el.onended = () => { this.name = null; this.paint(); };
+    }
+    if (this.name === name) { this.stop(); return; }
+    Player.stop();
+    this.el.src = `/api/track?name=${encodeURIComponent(name)}&t=${encodeURIComponent(TOKEN)}`;
+    this.name = name;
+    this.el.play().catch((e) => { this.name = null; this.paint(); toast("Audio: " + e.message, true); });
+    this.paint();
+  },
+  stop() {
+    if (this.el) this.el.pause();
+    this.name = null; this.paint();
+  },
+  paint() {
+    document.querySelectorAll("button.solo").forEach((b) => {
+      const on = b.dataset.name === this.name;
+      b.textContent = on ? "■" : "▶";
+      b.classList.toggle("active", on);
+    });
+  },
+};
 
 function guessReference(names) {
   const prefs = [/snare.?top/i, /kick.?in/i, /\bdi\b|_di|di_|direct/i, /snare/i, /kick/i];
@@ -114,13 +216,15 @@ function renderTracks() {
     }
     tr.innerHTML = `
       <td class="nokit"><input type="radio" name="ref" ${isRef ? "checked" : ""} ${kitMode ? "disabled title='Kit mode: Reference automatici per gruppo'" : ""}></td>
-      <td><b>${esc(t.name)}</b></td>
+      <td class="fname"><button class="ghost small solo" title="Ascolta solo questa traccia"></button> <b>${esc(t.name)}</b></td>
       <td class="muted small">${esc(t.format)}</td>
       <td class="small">${posCell(t)}</td>
       <td class="kitcol"><select class="grp">
-            <option value="auto">auto${ki ? " · " + esc(ki.group) + (ki.source === "audio" ? ` (audio ${Math.round(ki.confidence * 100)}%)` : "") : ""}</option>
+            <option value="auto">${ki ? "proposta: " + esc(proposalLabel(t.name)) : "auto"}</option>
             ${S.groupChoices.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("")}
-          </select></td>
+          </select>
+          <div class="muted small gnote" title="${ki ? esc(ki.detail) : ""}">${esc(groupNote(t.name))}</div>
+          ${needsConfirm(t.name) ? `<button class="small confirm">Conferma «${esc(proposalLabel(t.name))}»</button>` : ""}</td>
       <td><select class="pol" ${isRef ? "disabled" : ""}>
             <option value="auto">auto</option><option value="0">0° (mai invertire)</option><option value="180">180° (inverti)</option>
           </select></td>
@@ -131,13 +235,22 @@ function renderTracks() {
     tr.querySelector(".pol").value = p.polarity;
     tr.querySelector(".pick").value = String(p.pick || 1);
     tr.querySelector(".grp").value = p.group || "auto";
-    tr.querySelector(".grp").onchange = (e) => { p.group = e.target.value; refreshGroups(); };
+    tr.classList.toggle("unsure", needsConfirm(t.name));
+    tr.querySelector(".grp").onchange = (e) => { setGroup(t.name, e.target.value); refreshGroups(); };
+    const cf = tr.querySelector(".confirm");
+    if (cf) cf.onclick = () => { setGroup(t.name, choiceFor(ki)); refreshGroups(); };
+    const so = tr.querySelector(".solo");
+    so.dataset.name = t.name;
+    so.onclick = () => Solo.toggle(t.name);
     tr.querySelector("input[name=ref]").onchange = () => { S.reference = t.name; S.refManual = true; renderTracks(); };
     tr.querySelector(".pol").onchange = (e) => { p.polarity = e.target.value; };
     tr.querySelector(".pick").onchange = (e) => { p.pick = Number(e.target.value); p.manual_lag = ""; analyze(); };
     tr.querySelector(".lag").onchange = (e) => { p.manual_lag = e.target.value.trim(); };
     tr.querySelector(".exc").onchange = (e) => { p.exclude = e.target.checked; };
-    tr.querySelector(".rm").onclick = async () => { await post("/api/remove", { name: t.name }); await refreshState(); };
+    tr.querySelector(".rm").onclick = async () => {
+      if (Solo.name === t.name) Solo.stop();
+      await post("/api/remove", { name: t.name }); await refreshState();
+    };
     tb.appendChild(tr);
   }
   $("#timeline-info").textContent = S.timeline && S.timeline.notes.length
@@ -145,7 +258,8 @@ function renderTracks() {
   $("#pairs-info").textContent = WF() === "kit" ? "" : S.pairs.length
     ? "Coppie L/R riconosciute (attive con Stereo link): " + S.pairs.map((p) => p.join(" + ")).join(", ")
     : "";
-  $("#btn-analyze").disabled = S.tracks.length < 2 || S.busy;
+  Solo.paint();
+  updateAnalyzeButton();
 }
 
 // ------------------------------------------------------------------ upload (drag & drop)
@@ -217,6 +331,8 @@ function buildConfig() {
 
 async function analyze() {
   if (S.busy || (!S.reference && WF() !== "kit")) return;
+  if (unconfirmed().length) { updateAnalyzeButton(); return; }
+  Solo.stop();
   S.busy = true;
   $("#btn-analyze").disabled = true;
   $("#analyze-status").innerHTML = `<span class="spinner"></span>Analisi in corso…`;
@@ -233,7 +349,7 @@ async function analyze() {
     toast(e.message, true, 8000);
   } finally {
     S.busy = false;
-    $("#btn-analyze").disabled = S.tracks.length < 2;
+    updateAnalyzeButton();
   }
 }
 
@@ -512,6 +628,7 @@ const Player = {
 
   play() {
     if (!this.bufA) return;
+    Solo.stop();
     if (this.ctx.state === "suspended") this.ctx.resume();
     const mk = (buf, gain) => {
       const s = this.ctx.createBufferSource();
@@ -693,6 +810,10 @@ async function init() {
   setupDrop();
   setupPlayer();
   $("#btn-analyze").onclick = analyze;
+  $("#btn-confirm-all").onclick = () => {
+    for (const n of unconfirmed()) setGroup(n, choiceFor(S.kitInfo[n]));
+    refreshGroups();
+  };
   $("#btn-export").onclick = doExport;
   $("#btn-report").onclick = () => download("/api/download/report.zip?notes=" + encodeURIComponent($("#notes").value));
   $("#btn-clear").onclick = async () => { await post("/api/clear"); S.result = null; hideResults(); await refreshState(); };

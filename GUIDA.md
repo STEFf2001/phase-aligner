@@ -183,16 +183,35 @@ solito è giusto (è ciò che migliora la somma), ma controlla a orecchio.
 Con una sola Reference per tutta la batteria il risultato non è buono: il kick verrebbe allineato
 sul rientro del rullante, i tom sul rullante e così via. Il **Kit mode** lavora come un fonico:
 
-1. **Riconosce i gruppi** dal nome del file:
-   - Kick In/Out/Sub → *Kick*;
-   - Snare Top/Bottom → *Rullante*;
-   - Tom 1, Tom 2, Floor → un gruppo per ogni tom;
-   - OH, Room, Mono Room → *Ambienti*;
-   - HH, Ride → piatti.
+1. **Riconosce cosa c'è in ogni traccia ascoltando l'audio**: il nome del file è solo un indizio.
+   Guarda tutta la sessione insieme:
+   - un file stereo, o una traccia che "sente" i colpi di tutti gli strumenti → *Ambienti*
+     (overhead se arriva pochi ms dopo i close mic, room se arriva più tardi);
+   - due tracce con gli stessi colpi negli stessi istanti → due microfoni dello stesso
+     strumento (Kick In/Out, Snare Top/Bottom); quello con polarità opposta e più cordiera è
+     il microfono sotto;
+   - basse profonde e tanti colpi → *Kick*; corpo più rumore della cordiera, coda breve →
+     *Rullante*; nota che risuona a lungo e pochi colpi → *Tom* (numerati dal più acuto al
+     più grave); solo alte → piatti.
 
-   Se il nome non basta (es. "Track 09"), guarda l'audio: in quale banda c'è energia e con quali
-   altre tracce coincidono gli attacchi. Nella colonna **Gruppo** vedi la scelta e puoi correggerla
-   dal menu (anche "Escludi" o "Altro").
+   Se il nome concorda (Kick In, SnareUp, Tom 2, OH, Room, HiHat, China…) la fiducia sale e il
+   nome dà l'etichetta (Floor, China, Top/Bottom…).
+
+   **L'app propone, tu confermi.** Nella colonna **Gruppo** vedi la proposta, da dove viene e
+   quanto è sicura. Le tracce incerte sono **evidenziate in giallo** con il motivo (per esempio
+   "il nome dice Kick, l'audio Piatti", oppure "non è chiaro quale microfono sia sopra e quale
+   sotto"). Finché non le confermi **Analizza resta bloccato**:
+   - premi **▶** accanto al nome del file per ascoltare la traccia da sola;
+   - poi **Conferma** la proposta, oppure scegli il gruppo giusto dal menu (anche "Escludi" o
+     "Altro"). Per kick e rullante il menu ha anche le voci con il microfono (*Kick In*,
+     *Kick Out*, *Kick Sub*, *Rullante sopra*, *Rullante sotto*): servono quando i nomi non lo
+     dicono e l'app non riesce a capirlo dall'audio. Il microfono "In" o "sopra" fa da Reference
+     del gruppo. Con **Conferma tutti i gruppi proposti** le accetti tutte in un clic.
+
+   Le scelte vengono **ricordate per nome del file**: alla canzone successiva dello stesso disco
+   (stessa batteria, stessi nomi) trovi i gruppi già impostati, con la nota "ricordato
+   dall'ultima volta". Per cambiarne uno basta sceglierlo dal menu; con "proposta: …" torni
+   alla proposta automatica.
 2. **Allinea dentro ogni gruppo** sul suo Reference (Kick In, Snare Top, ogni tom per conto suo),
    con le finestre sui colpi di *quello* strumento. Polarità e all-pass come sempre.
 3. **Allinea gli ambienti** (overhead in coppia, room) all'**ancoraggio**: rullante (default),
@@ -298,6 +317,7 @@ nulla viene inviato in rete.
 - Tutti i file devono avere lo stesso sample rate (altrimenti compare un errore che dice
   quale file è diverso). La lunghezza può essere diversa (vedi sezione 2).
 - Nella tabella:
+  - **▶** accanto al nome: ascolta il file da solo (prima o dopo l'analisi).
   - **Ref**: scegli il Reference.
   - **Polarità**: auto / inverti / mantieni.
   - **Picco**: dopo l'analisi, scegli un picco alternativo.
@@ -527,7 +547,7 @@ phase-align CARTELLA -r Guitar_DI -m guitar-bass --spectral-phase
 phase-align CARTELLA -r Snare_Top --pick Room_L=2 --lag Kick_Out=1.2ms
 phase-align CARTELLA -r Snare_Top --share-report
 phase-align CARTELLA --kit                                  # batteria intera
-phase-align CARTELLA --kit --show-groups                    # solo i gruppi riconosciuti
+phase-align CARTELLA --kit --show-groups                    # gruppi proposti (e quali confermare)
 phase-align CARTELLA --kit --anchor kick+snare --group "Track 09=Ambienti"
 phase-align CARTELLA --kit --keep-ambience
 phase-align CARTELLA --preset layering                      # DI + ampli

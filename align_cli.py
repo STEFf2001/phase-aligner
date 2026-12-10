@@ -206,9 +206,15 @@ def main(argv: list[str] | None = None) -> int:
                 raise audio_io.SessionError(f"gruppo sconosciuto {bad[0]!r}: usa uno di "
                                             f"{', '.join(kit.GROUP_CHOICES)}")
             if args.show_groups:
-                for nm, info in kit.classify_tracks(tracks, groups).items():
+                infos = kit.classify_tracks(tracks, groups)
+                for nm, info in infos.items():
                     print(f"{nm:32s} {info.group:10s} {info.category:9s} {info.role:7s} "
-                          f"({info.source}{'' if info.source != 'audio' else f', {info.confidence:.0%}'})")
+                          f"({kit.describe_source(info)})")
+                    if info.needs_confirm and info.detail:
+                        print(f"{'':32s}   {info.detail}")
+                if any(i.needs_confirm for i in infos.values()):
+                    print("\nConferma o correggi le tracce segnalate con --group \"FILE=GRUPPO\" "
+                          f"(gruppi: {', '.join(kit.GROUP_CHOICES)})")
                 return 0
             kcfg = kit.KitConfig(
                 anchor=args.anchor, ambience="keep" if args.keep_ambience else "move",

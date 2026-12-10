@@ -38,6 +38,7 @@ import scipy.signal as sps
 import aligner as al
 import audio_io
 import batch
+import classify
 import diagnostics as dg
 import spectral
 from audio_io import AudioTrack, SessionError
@@ -50,8 +51,12 @@ CATEGORY_LABEL = {"kick": "Kick", "snare": "Rullante", "tom": "Tom", "ambience":
 ANCHORS = ("snare", "kick", "kick+snare")
 AMBIENCE_MODES = ("move", "keep")
 # scelte offerte all'utente per correggere il gruppo
-GROUP_CHOICES = ["Kick", "Rullante", "Tom 1", "Tom 2", "Tom 3", "Tom 4", "Floor", "Floor 2",
+GROUP_CHOICES = ["Kick", "Kick In", "Kick Out", "Kick Sub", "Rullante", "Rullante sopra", "Rullante sotto",
+                 "Tom 1", "Tom 2", "Tom 3", "Tom 4", "Floor", "Floor 2",
                  "Ambienti", "Piatti", "Altro", "Escludi"]
+# scelte che fissano anche il ruolo del microfono nel gruppo
+CHOICE_ROLE = {"Kick In": ("Kick", "in"), "Kick Out": ("Kick", "out"), "Kick Sub": ("Kick", "sub"),
+               "Rullante sopra": ("Rullante", "top"), "Rullante sotto": ("Rullante", "bottom")}
 GUARD_OCTAVES = ("63", "125", "250")            # protezione sulle basse (60-250 Hz)
 SUCCESS_OCTAVES = ("31.5", "63", "125", "250")  # criterio di successo: ottave sotto 500 Hz
 
@@ -91,14 +96,20 @@ class KitTrackInfo:
     category: str          # una di CATEGORIES (o 'excluded')
     group: str             # etichetta del gruppo: 'Kick', 'Rullante', 'Tom 1', 'OH', 'HH'...
     role: str = ""         # in/out/sub/top/bottom/main...
-    source: str = "nome"   # 'nome' | 'audio' | 'utente'
+    source: str = "nome"   # 'audio' | 'audio+nome' | 'nome' | 'utente'
     confidence: float = 1.0
     detail: str = ""
+    name_hint: str = ""    # cosa suggerisce il nome del file ('' = niente)
+    audio_hint: str = ""   # cosa suggerisce l'audio ('' = niente)
+    needs_confirm: bool = False   # proposta incerta o nome e audio in disaccordo
+    reason: str = ""              # perche' va confermata, in breve
 
     def to_dict(self) -> dict:
         return {"name": self.name, "category": self.category, "group": self.group,
                 "role": self.role, "source": self.source,
-                "confidence": round(self.confidence, 2), "detail": self.detail}
+                "confidence": round(self.confidence, 2), "detail": self.detail,
+                "name_hint": self.name_hint, "audio_hint": self.audio_hint,
+                "needs_confirm": self.needs_confirm, "reason": self.reason}
 
 
 @dataclass
@@ -263,70 +274,8 @@ def classify_by_name(stem: str) -> KitTrackInfo | None:
     return None
 
 
-def _band_fractions(x: np.ndarray, sr: int, onsets: list[int]) -> dict[str, float]:
-    """Frazioni di energia per banda negli attacchi piu' forti della traccia."""
-    edges = {"low": (20, 100), "lowmid": (100, 300), "mid": (300, 2000),
-             "high": (2000, 8000), "air": (8000, 20000)}
-    acc = {k: 0.0 for k in edges}
-    seg_len = int(0.06 * sr)
-    for o in onsets[:16]:
-        seg = x[o:o + seg_len]
-        if seg.size < 256:
-            continue
-        spec = np.abs(np.fft.rfft(seg * np.hanning(seg.size))) ** 2
-        f = np.fft.rfftfreq(seg.size, 1.0 / sr)
-        for k, (lo, hi) in edges.items():
-            acc[k] += float(spec[(f >= lo) & (f < hi)].sum())
-    tot = sum(acc.values()) or 1.0
-    return {k: v / tot for k, v in acc.items()}
-
-
-def _coverage(own: list[int], other: list[int], sr: int, lo_ms: float = -3.0,
-              hi_ms: float = 45.0) -> float:
-    """Frazione degli attacchi `other` che trovano un attacco `own` subito dopo (o insieme)."""
-    if not other or not own:
-        return 0.0
-    own_a = np.sort(np.array(own))
-    lo, hi = al.ms_to_samples(lo_ms, sr), al.ms_to_samples(hi_ms, sr)
-    hits = 0
-    for o in other:
-        i = np.searchsorted(own_a, o + lo)
-        if i < own_a.size and own_a[i] <= o + hi:
-            hits += 1
-    return hits / len(other)
-
-
-def classify_by_audio(t: AudioTrack, group_refs: dict[str, AudioTrack],
-                      onsets_cache: dict[str, list[int]]) -> KitTrackInfo:
-    """Strumento dominante negli attacchi forti + coincidenza con gli altri gruppi."""
-    sr = t.sample_rate
-    x = t.mono
-    own = onsets_cache.setdefault(t.name, detect_onsets(x, sr, DRUMS))
-    if len(own) < 2:
-        return KitTrackInfo(t.stem, "other", t.stem, "main", "audio", 0.2, "pochi attacchi")
-    fr = _band_fractions(x, sr, own)
-    cov = {lbl: _coverage(own, onsets_cache.setdefault(r.name, detect_onsets(r.mono, sr, DRUMS)), sr)
-           for lbl, r in group_refs.items()}
-    covered = [lbl for lbl, c in cov.items() if c >= 0.5]
-    desc = ", ".join(f"{k} {v:.0%}" for k, v in fr.items())
-    if len(covered) >= 2 and fr["high"] + fr["air"] > 0.15:
-        return KitTrackInfo(t.stem, "ambience", "Ambienti", "room", "audio", 0.7,
-                            f"coincide con {', '.join(covered)}; {desc}")
-    best = max(cov.items(), key=lambda kv: kv[1], default=(None, 0.0))
-    if fr["high"] + fr["air"] > 0.6 and fr["low"] < 0.1:
-        return KitTrackInfo(t.stem, "cymbal", t.stem, "main", "audio", 0.6, desc)
-    if fr["low"] > 0.45:
-        lbl = best[0] if best[0] == "Kick" and best[1] >= 0.6 else "Kick"
-        return KitTrackInfo(t.stem, "kick", lbl, "main", "audio", 0.6, desc)
-    if fr["lowmid"] + fr["mid"] > 0.5 and fr["high"] > 0.15:
-        return KitTrackInfo(t.stem, "snare", "Rullante", "main", "audio", 0.5, desc)
-    if fr["lowmid"] > 0.35 and fr["high"] < 0.15:
-        return KitTrackInfo(t.stem, "tom", f"Tom {t.stem}", "main", "audio", 0.5, desc)
-    return KitTrackInfo(t.stem, "other", t.stem, "main", "audio", 0.3, desc)
-
-
 def _category_of_label(label: str) -> str:
-    low = label.lower()
+    low = CHOICE_ROLE.get(label, (label, ""))[0].lower()
     if low == "kick":
         return "kick"
     if low == "rullante":
@@ -342,41 +291,86 @@ def _category_of_label(label: str) -> str:
     return "other"
 
 
+def _hint(category: str, group: str) -> str:
+    return group if category in ("tom", "cymbal") else CATEGORY_LABEL.get(category, group)
+
+
+def combine(stem: str, name: KitTrackInfo | None, audio: classify.AudioGuess | None) -> KitTrackInfo:
+    """Proposta finale: l'audio decide, il nome conferma o mette in dubbio."""
+    nh = _hint(name.category, name.group) if name else ""
+    ah = _hint(audio.category, audio.label) if audio and audio.category != "other" else ""
+    if audio is None or audio.category == "other":
+        if name is None:
+            return KitTrackInfo(stem, "other", stem, "main", "audio", audio.confidence if audio else 0.3,
+                                audio.detail if audio else "", "", "", True,
+                                "l'audio non basta a riconoscerla")
+        why = (audio.detail + "; " if audio else "") + "riconosciuta solo dal nome"
+        return KitTrackInfo(stem, name.category, name.group, name.role, "nome", 0.6, why, nh, "", True,
+                            "l'audio non basta a confermare il nome")
+    if name is None:
+        unsure = audio.confidence < classify.CONFIRM_BELOW
+        return KitTrackInfo(stem, audio.category, audio.label, audio.role or "main", "audio",
+                            audio.confidence, audio.detail, "", ah, unsure,
+                            (audio.reason or "proposta incerta") if unsure else "")
+    if name.category == audio.category:
+        # d'accordo: etichetta e ruolo dal nome (Floor, China, Top...), fiducia piu' alta
+        label = name.group if audio.category in ("tom", "cymbal") else audio.label
+        role = name.role if name.role and name.role != "main" else (audio.role or "main")
+        conf = min(1.0, audio.confidence + 0.3)
+        unsure = conf < classify.CONFIRM_BELOW
+        return KitTrackInfo(stem, audio.category, label, role, "audio+nome", conf, audio.detail,
+                            nh, ah, unsure, "proposta incerta" if unsure else "")
+    why = f"il nome fa pensare a {nh}, l'audio a {ah}; {audio.detail}"
+    reason = f"il nome dice {nh}, l'audio {ah}"
+    if audio.confidence >= 0.6:
+        return KitTrackInfo(stem, audio.category, audio.label, audio.role or "main", "audio",
+                            0.5, why, nh, ah, True, reason)
+    return KitTrackInfo(stem, name.category, name.group, name.role, "nome", 0.5, why, nh, ah, True, reason)
+
+
+def describe_source(info: KitTrackInfo) -> str:
+    """Da dove viene il gruppo, in parole: per report, CLI e GUI."""
+    if info.source == "utente":
+        return "scelto dall'utente"
+    base = {"audio": "dall'audio", "audio+nome": "dall'audio, il nome concorda",
+            "nome": "solo dal nome"}.get(info.source, info.source)
+    return f"{base}, {info.confidence:.0%}" + (", DA CONFERMARE" if info.needs_confirm else "")
+
+
 def classify_tracks(tracks: list[AudioTrack], overrides: dict[str, str] | None = None
                     ) -> dict[str, KitTrackInfo]:
-    """Gruppo di ogni traccia: scelta dell'utente > nome del file > audio."""
+    """Gruppo di ogni traccia: scelta dell'utente, altrimenti proposta dall'audio
+    (sull'intera sessione) confrontata con il nome del file."""
     overrides = {batch.resolve_name(k, tracks).name: v for k, v in (overrides or {}).items()}
     infos: dict[str, KitTrackInfo] = {}
-    unknown = []
+    todo = [t for t in tracks if t.name not in overrides]
+    guesses = classify.classify_session(tracks) if todo else {}
     for t in tracks:
+        by_name = classify_by_name(t.stem)
         if t.name in overrides:
             label = overrides[t.name]
             cat = _category_of_label(label)
-            by_name = classify_by_name(t.stem)
-            role = by_name.role if by_name and by_name.category == cat else "main"
-            if cat == "cymbal" or cat == "other":
+            g = guesses.get(t.name)
+            fixed = CHOICE_ROLE.get(label)
+            if fixed:
+                label = fixed[0]
+            if fixed:
+                role = fixed[1]
+            elif by_name and by_name.category == cat:
+                role = by_name.role
+            elif g is not None and g.category == cat:
+                role = g.role or "main"
+            else:
+                role = "main"
+            if cat == "cymbal" and label == "Piatti" and by_name and by_name.category == "cymbal":
+                label = by_name.group            # HH, Ride, China... dal nome
+            elif cat == "cymbal" or cat == "other":
                 label = t.stem if label in ("Piatti", "Altro") else label
             infos[t.name] = KitTrackInfo(t.name, cat, label, role, "utente", 1.0)
             continue
-        info = classify_by_name(t.stem)
-        if info is None:
-            unknown.append(t)
-        else:
-            info.name = t.name
-            infos[t.name] = info
-    if unknown:
-        cache: dict[str, list[int]] = {}
-        refs = {}
-        for cat in ("kick", "snare"):
-            names = [n for n, i in infos.items() if i.category == cat]
-            if names:
-                r = _pick_reference(cat, [infos[n] for n in names])
-                refs[CATEGORY_LABEL[cat] if cat != "snare" else "Rullante"] = \
-                    next(t for t in tracks if t.name == r)
-        for t in unknown:
-            info = classify_by_audio(t, refs, cache)
-            info.name = t.name
-            infos[t.name] = info
+        info = combine(t.stem, by_name, guesses.get(t.name))
+        info.name = t.name
+        infos[t.name] = info
     return infos
 
 
@@ -672,6 +666,10 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
         raise SessionError("Servono almeno due tracce non escluse e non silenziose")
 
     warnings: list[str] = list(timeline.notes)
+    unsure = [n for n, i in infos.items() if i.needs_confirm]
+    if unsure:
+        warnings.append("Gruppi non confermati (proposti dall'analisi, controllali): "
+                        + "; ".join(f"{n} -> {infos[n].group}" for n in unsure))
     per_track_warn: dict[str, list[str]] = {nm: [] for nm in used}
     members_of: dict[str, list[batch.MemberResult]] = {nm: [] for nm in used}
     spectral_of: dict[str, spectral.SpectralPhaseResult | None] = {nm: None for nm in used}
@@ -1017,8 +1015,7 @@ def format_kit_text(session: batch.Session) -> str:
         for nm in g.tracks:
             d = session.decision(nm)
             info = kit.infos[nm]
-            src = {"nome": "", "audio": f" (riconosciuto dall'audio, {info.confidence:.0%})",
-                   "utente": " (scelto dall'utente)"}[info.source]
+            src = f" ({describe_source(info)})"
             L.append(f"    {nm:28s} shift {-d.applied_lag:+9.3f} smp ({al.samples_to_ms(-d.applied_lag, sr):+7.3f} ms)"
                      f"  {'180' if d.inverted else '  0'}°  corr {d.corr_before:+.3f} -> {d.corr_after:+.3f}"
                      + (f"  vs {d.compare_to}" if getattr(d, "compare_to", None) else "") + src)

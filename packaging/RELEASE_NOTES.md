@@ -28,10 +28,17 @@ Per sapere che Mac hai: menu  → Informazioni su questo Mac → "Chip" (Apple) 
    **Phase Aligner** nel menu Start e, se l'hai scelto, sul Desktop.
 3. Per disinstallarlo: Impostazioni → App → Phase Aligner → Disinstalla.
 
-## Novità della 0.6.2
-- Kit mode: riconosce i nomi scritti attaccati o con le maiuscole interne (`SnareUp`,
-  `SnareDown`, `ChinaCymbal`, `DrumsRoom`, `KickIn`, `snaretop`…). Prima questi file finivano in
-  gruppi sbagliati e il rullante sopra/sotto non veniva allineato.
+## Novità della 0.7.0
+- Kit mode: **riconosce le tracce dall'audio**, non più dal nome. Ascolta l'intera sessione:
+  quali tracce sentono tutto (ambienti), quali hanno gli stessi colpi (due microfoni dello stesso
+  tamburo, con il microfono sotto riconosciuto dalla polarità), e lo spettro di ogni strumento.
+  Il nome del file è solo un indizio che alza la fiducia: ora capisce anche `SnareUp`,
+  `SnareDown`, `ChinaCymbal`, `DrumsRoom`, `KickIn`, `snaretop`…
+- **L'app propone, tu confermi**: le tracce incerte sono evidenziate con il motivo, e
+  Analizza si sblocca quando le hai confermate (un clic, o "Conferma tutti").
+- **▶ Ascolto in solo** di ogni file, direttamente dalla tabella delle tracce.
+- I gruppi scelti vengono **ricordati per nome del file**: la canzone successiva dello stesso
+  disco li trova già impostati.
 
 ## Novità della 0.6.1
 - Le tracce possono avere **lunghezze diverse**: le più corte vengono allungate con silenzio fino
