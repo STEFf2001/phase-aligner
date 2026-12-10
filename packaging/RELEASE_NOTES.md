@@ -28,6 +28,13 @@ Per sapere che Mac hai: menu  → Informazioni su questo Mac → "Chip" (Apple) 
    **Phase Aligner** nel menu Start e, se l'hai scelto, sul Desktop.
 3. Per disinstallarlo: Impostazioni → App → Phase Aligner → Disinstalla.
 
+## Novità della 0.6.1
+- Le tracce possono avere **lunghezze diverse**: le più corte vengono allungate con silenzio fino
+  alla fine della più lunga, e tutti i file esportati hanno quella lunghezza.
+- **Inizi diversi** rimessi in fila con il timestamp BWF scritto da Logic, Reaper e le altre DAW;
+  i file esportati hanno il timestamp dell'inizio comune.
+- Nella tabella delle tracce: posizione di ogni file sulla timeline e dove c'è audio.
+
 ## Novità della 0.6.0
 - **Batteria intera (Kit mode)**: carichi tutte le tracce della batteria e premi Analizza.
   Gruppi riconosciuti (correggibili), allineamento dentro ogni gruppo, ambienti sull'ancoraggio

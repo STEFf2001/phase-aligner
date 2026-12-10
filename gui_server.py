@@ -397,14 +397,27 @@ def make_handler(state: AppState, token: str, server_ref: dict):
             with state.lock:
                 tr = state.sorted_tracks()
                 pairs = batch.find_stereo_pairs(tr)
+                err = state.consistency_message()
+                tl = audio_io.plan_timeline(tr) if tr and not err else None
+
+                def pos(t):
+                    sr = t.sample_rate
+                    off = tl.offsets[t.name] if tl else 0
+                    return {"start_s": round(off / sr, 3), "end_s": round((off + t.frames) / sr, 3),
+                            "audio_s": None if t.content is None else
+                            [round((t.content[0] + off) / sr, 2), round((t.content[1] + off) / sr, 2)],
+                            "bwf": t.time_reference is not None}
                 self._json({
                     "app": APP_NAME, "version": __version__,
                     "tracks": [{"name": t.name, "format": t.describe_format(),
                                 "duration_s": round(t.frames / t.sample_rate, 3),
                                 "frames": t.frames, "channels": t.channels,
-                                "sample_rate": t.sample_rate, "subtype": t.subtype} for t in tr],
+                                "sample_rate": t.sample_rate, "subtype": t.subtype, **pos(t)}
+                               for t in tr],
+                    "timeline": None if tl is None else {"duration_s": round(tl.frames / tr[0].sample_rate, 3),
+                                                         "used_bwf": tl.used_bwf, "notes": tl.notes},
                     "pairs": pairs,
-                    "consistency_error": state.consistency_message(),
+                    "consistency_error": err,
                     "profiles": {k: p.to_dict() for k, p in PROFILES.items()},
                     "default_export": str(default_export_root()),
                     "has_session": state.session is not None,

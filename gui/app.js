@@ -40,7 +40,7 @@ const fmtSigned = (v, d = 3) => (v >= 0 ? "+" : "") + Number(v).toFixed(d);
 // ------------------------------------------------------------------ stato file
 async function refreshState() {
   const st = await api("/api/state");
-  S.tracks = st.tracks; S.pairs = st.pairs; S.profiles = st.profiles;
+  S.tracks = st.tracks; S.pairs = st.pairs; S.profiles = st.profiles; S.timeline = st.timeline;
   if (!$("#export-dest").value) $("#export-dest").value = st.default_export;
   const names = S.tracks.map((t) => t.name);
   if (!names.includes(S.reference)) S.reference = guessReference(names);
@@ -83,6 +83,16 @@ function guessReference(names) {
   return names[0] || null;
 }
 
+function posCell(t) {
+  const tot = (S.timeline && S.timeline.duration_s) || t.end_s || t.duration_s || 1;
+  const pc = (x) => (100 * x / tot).toFixed(2) + "%";
+  const a = t.audio_s;
+  const bar = `<div class="tl"><div class="tl-file" style="left:${pc(t.start_s)};width:${pc(t.end_s - t.start_s)}"></div>` +
+    (a ? `<div class="tl-audio" style="left:${pc(a[0])};width:${pc(Math.max(a[1] - a[0], tot / 400))}"></div>` : "") + `</div>`;
+  const txt = a ? `audio ${a[0].toFixed(1)}–${a[1].toFixed(1)} s` : "silenzio";
+  return bar + `<div class="muted">${t.start_s.toFixed(1)}–${t.end_s.toFixed(1)} s · ${txt}${t.bwf ? " · BWF" : ""}</div>`;
+}
+
 function renderTracks() {
   const tb = $("#tracks-table tbody");
   tb.innerHTML = "";
@@ -106,7 +116,7 @@ function renderTracks() {
       <td class="nokit"><input type="radio" name="ref" ${isRef ? "checked" : ""} ${kitMode ? "disabled title='Kit mode: Reference automatici per gruppo'" : ""}></td>
       <td><b>${esc(t.name)}</b></td>
       <td class="muted small">${esc(t.format)}</td>
-      <td class="muted small">${t.duration_s.toFixed(2)} s</td>
+      <td class="small">${posCell(t)}</td>
       <td class="kitcol"><select class="grp">
             <option value="auto">auto${ki ? " · " + esc(ki.group) + (ki.source === "audio" ? ` (audio ${Math.round(ki.confidence * 100)}%)` : "") : ""}</option>
             ${S.groupChoices.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("")}
@@ -130,6 +140,8 @@ function renderTracks() {
     tr.querySelector(".rm").onclick = async () => { await post("/api/remove", { name: t.name }); await refreshState(); };
     tb.appendChild(tr);
   }
+  $("#timeline-info").textContent = S.timeline && S.timeline.notes.length
+    ? "Timeline: " + S.timeline.notes.join(" · ") : "";
   $("#pairs-info").textContent = WF() === "kit" ? "" : S.pairs.length
     ? "Coppie L/R riconosciute (attive con Stereo link): " + S.pairs.map((p) => p.join(" + ")).join(", ")
     : "";

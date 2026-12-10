@@ -179,6 +179,7 @@ class Session:
     groups: dict[str, list[str]]
     warnings: list[str] = field(default_factory=list)
     kit: object | None = None            # kit.KitResult in Kit mode
+    timeline: audio_io.Timeline | None = None   # posizione/lunghezza delle tracce originali
 
     def decision(self, name: str) -> TrackDecision:
         for d in self.decisions:
@@ -299,7 +300,7 @@ def analyze_session(tracks: list[AudioTrack], cfg: SessionConfig) -> Session:
         raise SessionError(f"Traccia sia in --pick che in --lag: {sorted(both)}")
     if any(int(r) < 1 for r in picks.values()):
         raise SessionError("--pick: il numero del picco parte da 1")
-    audio_io.check_consistency(tracks)
+    tracks, timeline = audio_io.conform_tracks(tracks)
     profile = cfg.resolved_profile()
     if profile.lag_max_ms <= profile.lag_min_ms:
         raise SessionError("--lag-max-ms deve essere maggiore di --lag-min-ms")
@@ -317,7 +318,7 @@ def analyze_session(tracks: list[AudioTrack], cfg: SessionConfig) -> Session:
     if not np.any(ref_mono):
         raise SessionError(f"Il Reference {ref.name} e' silenzioso")
 
-    session_warn: list[str] = []
+    session_warn: list[str] = list(timeline.notes)
     selection = select_windows(ref_mono, sr, profile, profile.lag_min_ms,
                                profile.lag_max_ms, whole_file=cfg.whole_file)
     if selection.whole_file and not cfg.whole_file:
@@ -548,7 +549,9 @@ def analyze_session(tracks: list[AudioTrack], cfg: SessionConfig) -> Session:
                 snapped=snapped, selection=sel_label, spectral_result=sp_res)
 
     ordered = [decisions[ref.name]] + [decisions[t.name] for t in tracks if t.name != ref.name]
-    return Session(cfg, profile, sr, n, ref, tracks, ordered, selection, groups, session_warn)
+    session = Session(cfg, profile, sr, n, ref, tracks, ordered, selection, groups, session_warn)
+    session.timeline = timeline
+    return session
 
 
 # --------------------------------------------------------------------------- #
@@ -603,11 +606,17 @@ def export_session(session: Session, output_dir: str | Path, *,
             continue
         t = session.track(d.name)
         dest = out / t.name
-        if d.role == "reference":
+        untouched = t.offset == 0 and t.frames == (t.orig_frames or t.frames)
+        if d.role == "reference" and untouched:
             shutil.copy2(t.path, dest)   # bit-exact, metadati inclusi
             files[t.name] = audio_io.WriteInfo(dest, t.subtype, 0, _peak_db(t.data))
             continue
-        info = audio_io.write_like(dest, d.aligned, t, float_on_clip=float_on_clip)
+        # Reference allungato/spostato sulla timeline: stessi campioni (bit-exact) + silenzio
+        info = audio_io.write_like(dest, t.data if d.role == "reference" else d.aligned, t,
+                                   float_on_clip=float_on_clip)
+        tl = session.timeline
+        if tl is not None and tl.start_time_reference is not None:
+            audio_io.write_bext(dest, audio_io.make_bext(t.bext, tl.start_time_reference))
         if info.clipped_samples:
             d.warnings.append(f"ATTENZIONE: {info.clipped_samples} campioni oltre 0 dBFS "
                               f"(picco {info.peak_dbfs:+.2f} dBFS) tagliati nel formato "
@@ -680,6 +689,7 @@ def session_report_dict(session: Session, files: dict | None = None) -> dict:
     }
     if session.kit is not None:
         rep["kit"] = session.kit.to_dict(sr)
+    rep["timeline"] = timeline_dict(session)
     if files:
         for t in rep["tracks"]:
             w = files.get(t["name"])
@@ -737,6 +747,37 @@ def format_table(session: Session) -> str:
     return "\n".join([fmt(cols), line] + [fmt(r) for r in rows])
 
 
+def timeline_dict(session: Session) -> dict:
+    """Dove stava ogni file originale sulla timeline comune e dove c'e' audio."""
+    sr = session.sample_rate
+    tl = session.timeline
+    out = {"frames": session.frames, "duration_s": round(session.frames / sr, 4),
+           "used_bwf": bool(tl and tl.used_bwf),
+           "start_time_reference": tl.start_time_reference if tl else None,
+           "notes": list(tl.notes) if tl else [], "tracks": {}}
+    for t in session.tracks:
+        out["tracks"][t.name] = {
+            "start_s": round(t.offset / sr, 4),
+            "end_s": round((t.offset + (t.orig_frames or t.frames)) / sr, 4),
+            "audio_s": None if t.content is None else [round(t.content[0] / sr, 3),
+                                                        round(t.content[1] / sr, 3)],
+            "bwf_time_reference": t.time_reference}
+    return out
+
+
+def format_timeline(session: Session) -> str:
+    sr = session.sample_rate
+    rows = [f"TIMELINE (durata comune {session.frames / sr:.2f} s"
+            + (", posizioni dal timestamp BWF" if session.timeline and session.timeline.used_bwf else "")
+            + ")"]
+    w = max(len(t.name) for t in session.tracks)
+    for t in session.tracks:
+        end = (t.offset + (t.orig_frames or t.frames)) / sr
+        aud = "silenzio" if t.content is None else f"{t.content[0] / sr:7.2f} - {t.content[1] / sr:7.2f} s"
+        rows.append(f"  {t.name:{w}s}  file {t.offset / sr:7.2f} - {end:7.2f} s   audio {aud}")
+    return "\n".join(rows)
+
+
 def format_report_text(session: Session) -> str:
     p = session.profile
     sr = session.sample_rate
@@ -790,6 +831,8 @@ def format_report_text(session: Session) -> str:
     if sp_lines:
         head += ["", "FASE SPETTRALE (all-pass IIR causale, modulo 1: nessun cambio di EQ, "
                  "nessun pre-ringing)"] + sp_lines
+    if session.timeline is not None and session.timeline.notes:
+        head += ["", format_timeline(session)]
     notes = []
     for w in session.warnings:
         notes.append(f"- {w}")

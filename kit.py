@@ -632,7 +632,7 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
         raise SessionError(f"ancoraggio deve essere uno di {ANCHORS}")
     if kcfg.ambience not in AMBIENCE_MODES:
         raise SessionError(f"ambienti: {AMBIENCE_MODES}")
-    audio_io.check_consistency(tracks)
+    tracks, timeline = audio_io.conform_tracks(tracks)
     sr, n = tracks[0].sample_rate, tracks[0].frames
     excluded = {batch.resolve_name(x, tracks).name for x in kcfg.exclude}
     infos = classify_tracks(tracks, kcfg.groups)
@@ -647,7 +647,7 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
     if len(used) < 2:
         raise SessionError("Servono almeno due tracce non escluse e non silenziose")
 
-    warnings: list[str] = []
+    warnings: list[str] = list(timeline.notes)
     per_track_warn: dict[str, list[str]] = {nm: [] for nm in used}
     members_of: dict[str, list[batch.MemberResult]] = {nm: [] for nm in used}
     spectral_of: dict[str, spectral.SpectralPhaseResult | None] = {nm: None for nm in used}
@@ -967,6 +967,7 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
                             [decisions[x] for x in order], anchor_sel,
                             {g.label: g.tracks for g in groups.values()}, warnings)
     session.kit = kit
+    session.timeline = timeline
     return session
 
 

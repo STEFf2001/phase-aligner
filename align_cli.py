@@ -162,8 +162,16 @@ def parse_lag_value(val: str, sample_rate: int) -> float:
 def list_files(folder: str) -> None:
     tracks = audio_io.load_folder(folder)
     print(f"{len(tracks)} file in {folder}:")
+    tl = audio_io.plan_timeline(tracks)
     for t in tracks:
-        print(f"  {t.name:32s} {t.describe_format()}, {t.frames} campioni")
+        sr = t.sample_rate
+        off = tl.offsets[t.name]
+        aud = ("silenzio" if t.content is None else
+               f"audio {(t.content[0] + off) / sr:.2f}-{(t.content[1] + off) / sr:.2f} s")
+        print(f"  {t.name:32s} {t.describe_format()}, {off / sr:.2f}-{(off + t.frames) / sr:.2f} s, {aud}"
+              + ("  [BWF]" if t.time_reference is not None else ""))
+    for n in tl.notes:
+        print(f"Nota: {n}")
     pairs = batch.find_stereo_pairs(tracks)
     if pairs:
         print("Coppie L/R riconosciute (attive con --stereo-link): "

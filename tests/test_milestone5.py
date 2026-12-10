@@ -296,3 +296,97 @@ def test_cli_kit(kit_dir, capsys):
     out = capsys.readouterr().out
     assert "CRITERIO DI SUCCESSO" in out
     assert align_cli.main([str(kit_dir), "--kit", "--group", "HH=Pippo", "--dry-run"]) == 2
+
+
+# --------------------------------------------------------------------------- #
+# Lunghezze e inizi diversi (timeline, timestamp BWF)
+# --------------------------------------------------------------------------- #
+TR0 = SR * 3600
+
+
+@pytest.fixture(scope="module")
+def edited_dir(kit_dir, tmp_path_factory):
+    """Kit 'editato': tom e HH finiscono prima, Snare Bottom esportato da 2 s, timestamp BWF."""
+    import soundfile as sf
+    dst = tmp_path_factory.mktemp("kit_edit")
+    for f in sorted(kit_dir.glob("*.wav")):
+        d, sr = sf.read(f, dtype="int32", always_2d=True)
+        off = 0
+        if f.stem in ("Tom 1", "Floor Tom"):
+            d = d[:int(8.3 * sr)]
+        if f.stem == "HH":
+            d = d[:int(10 * sr)]
+        if f.stem == "Snare Bottom":
+            off = 2 * sr
+            d = d[off:]
+        sf.write(dst / f.name, d, sr, subtype="PCM_24")
+        assert audio_io.write_bext(dst / f.name, audio_io.make_bext(None, TR0 + off))
+    return dst
+
+
+def test_bext_roundtrip(tmp_path):
+    import soundfile as sf
+    f = tmp_path / "a.wav"
+    sf.write(f, np.zeros((100, 2)), SR, subtype="PCM_24")
+    assert audio_io.read_bext(f) is None
+    assert audio_io.write_bext(f, audio_io.make_bext(None, 2 ** 33 + 5))
+    t = audio_io.read_track(f)
+    assert t.time_reference == 2 ** 33 + 5 and t.frames == 100
+    # riscrittura: il chunk viene sostituito, non duplicato
+    assert audio_io.write_bext(f, audio_io.make_bext(t.bext, 7))
+    assert audio_io.read_track(f).time_reference == 7
+    assert f.read_bytes().count(b"bext") == 1
+
+
+def test_different_lengths_without_bwf(kit_tracks):
+    short = [t if t.name not in ("Tom 1.wav", "HH.wav") else
+             audio_io.AudioTrack(t.name, t.path, t.sample_rate, SR * 7, t.channels, t.format,
+                                 t.subtype, t.endian, t.data[:SR * 7].copy(), orig_frames=SR * 7)
+             for t in kit_tracks]
+    conf, tl = audio_io.conform_tracks(short)
+    assert {t.frames for t in conf} == {kit_tracks[0].frames}
+    assert not tl.used_bwf and any("lunghezze diverse" in n for n in tl.notes)
+    assert any("stesso punto" in n for n in tl.notes)
+    tom = next(t for t in conf if t.name == "Tom 1.wav")
+    assert not np.any(tom.data[SR * 7:])
+
+
+def test_edited_kit_bwf(edited_dir, tmp_path):
+    import soundfile as sf
+    tracks = audio_io.load_folder(edited_dir)          # lunghezze diverse: nessun errore
+    s = kit.analyze_kit(tracks, kit.KitConfig())
+    assert s.timeline.used_bwf and s.timeline.offsets["Snare Bottom.wav"] == 2 * SR
+    assert s.frames == 12 * SR
+    assert shift_ms(s, "Snare Bottom.wav") == pytest.approx(-0.30, abs=0.03)
+    assert s.decision("Snare Bottom.wav").inverted
+    assert s.kit.success_low
+    assert "TIMELINE" in batch.format_report_text(s)
+    rep = batch.session_report_dict(s)
+    assert rep["timeline"]["tracks"]["Snare Bottom.wav"]["start_s"] == 2.0
+    ex = batch.export_session(s, tmp_path / "out", write_sums=False)
+    for name, w in ex.files.items():
+        assert sf.info(w.path).frames == 12 * SR, name
+        assert audio_io.bext_time_reference(audio_io.read_bext(w.path)) == TR0, name
+    ref = s.reference.name
+    a, _ = sf.read(edited_dir / ref, dtype="int32")
+    b, _ = sf.read(tmp_path / "out" / ref, dtype="int32")
+    assert np.array_equal(a, b[:len(a)])
+
+
+def test_partial_bwf_assumes_same_start(edited_dir, tmp_path):
+    import shutil
+    import soundfile as sf
+    d = tmp_path / "mix"
+    shutil.copytree(edited_dir, d)
+    x, sr = sf.read(d / "HH.wav", dtype="int32")
+    sf.write(d / "HH.wav", x, sr, subtype="PCM_24")    # senza bext
+    tl = audio_io.plan_timeline(audio_io.load_folder(d))
+    assert not tl.used_bwf and all(v == 0 for v in tl.offsets.values())
+    assert any("solo in 9 file su 10" in n for n in tl.notes)
+
+
+def test_standard_session_different_lengths(edited_dir):
+    tracks = audio_io.load_folder(edited_dir)
+    s = batch.analyze_session(tracks, batch.SessionConfig(reference="Snare Top.wav"))
+    assert s.frames == 12 * SR and s.timeline.used_bwf
+    assert shift_ms(s, "Snare Bottom.wav") == pytest.approx(-0.30, abs=0.05)

@@ -70,10 +70,20 @@ def test_sample_rate_mismatch(tmp_path):
         audio_io.load_folder(tmp_path)
 
 
-def test_length_mismatch(tmp_path):
+def test_length_mismatch_is_padded(tmp_path):
+    sf.write(str(tmp_path / "a.wav"), np.full(1000, 0.1), 48000, subtype="PCM_24")
+    sf.write(str(tmp_path / "b.wav"), np.full(1200, 0.1), 48000, subtype="PCM_24")
+    tracks = audio_io.load_folder(tmp_path)       # lunghezze diverse ammesse
+    conf, tl = audio_io.conform_tracks(tracks)
+    assert {t.frames for t in conf} == {1200} and tl.frames == 1200
+    a = next(t for t in conf if t.name == "a.wav")
+    assert np.all(a.data[1000:] == 0) and a.orig_frames == 1000
+
+
+def test_sample_rate_mismatch(tmp_path):
     sf.write(str(tmp_path / "a.wav"), np.zeros(1000), 48000, subtype="PCM_24")
-    sf.write(str(tmp_path / "b.wav"), np.zeros(1200), 48000, subtype="PCM_24")
-    with pytest.raises(SessionError, match="lunghezze"):
+    sf.write(str(tmp_path / "b.wav"), np.zeros(1000), 44100, subtype="PCM_24")
+    with pytest.raises(SessionError, match="Sample rate"):
         audio_io.load_folder(tmp_path)
 
 

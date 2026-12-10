@@ -50,8 +50,8 @@ Il file Reference viene copiato identico, bit per bit.
 - Lo spostamento può essere **frazionario** (sotto il campione). Quando il valore è quasi
   intero (entro 0,01 campioni) viene arrotondato e lo spostamento diventa una semplice copia
   dei campioni, senza alcun ricalcolo (**snap**).
-- La lunghezza del file non cambia mai: quello che "esce" da un lato viene sostituito con
-  silenzio.
+- Lo spostamento non cambia la lunghezza: quello che "esce" da un lato viene sostituito con
+  silenzio. Tutti i file esportati hanno la lunghezza della traccia più lunga (vedi sezione 2).
 
 ### Polarità
 Un microfono può avere la **polarità invertita** rispetto al Reference: la forma d'onda è
@@ -249,7 +249,9 @@ pochissimo 0 dBFS a un picco già al limite.
 1. Seleziona le tracce da allineare (es. tutti i microfoni della batteria di una canzone).
 2. Esporta/consolida **ogni traccia in un WAV separato**:
    - **stesso punto di inizio** per tutte (es. dalla battuta 1 o dall'inizio del brano);
-   - **stessa lunghezza**;
+   - la **lunghezza non conta**: se i tom smettono di suonare prima, il loro file può finire
+     prima. L'app allunga le tracce più corte con silenzio fino alla fine della più lunga, e i
+     file esportati hanno tutti quella lunghezza;
    - **sample rate** nativo della sessione (es. 48 kHz), 24 bit;
    - **senza** plugin, fader, pan o automazioni: tracce "pulite", pre-fader;
    - **mono** per i microfoni mono; per gli stereo va bene un file stereo oppure L e R
@@ -260,6 +262,27 @@ pochissimo 0 dBFS a un picco già al limite.
 
 Dopo l'allineamento reimporta i WAV nella DAW **alla stessa posizione di inizio** e sostituisci
 le tracce originali (oppure tienile mute per confronto).
+
+### Se le tracce non partono tutte dallo stesso punto
+Capita con tracce registrate da altri, o se la DAW esporta "dall'inizio della prima regione".
+Logic, Reaper, Pro Tools, Cubase e Studio One scrivono nel WAV il **timestamp BWF**, cioè la
+posizione originale sulla timeline:
+- se **tutti** i file hanno il timestamp, l'app li rimette in fila da sola e lo dice nel report
+  ("inizi diversi: tracce messe in fila con il timestamp BWF");
+- i file esportati ricevono tutti lo **stesso timestamp**, quello dell'inizio comune. In Logic puoi
+  importarli e usare il comando *Move to Recorded Position* (Edit → Move); in Reaper l'azione
+  *Item: Move to source preferred position (used by BWF)*;
+- se il timestamp manca anche in un solo file, l'app presume che partano tutti dallo stesso punto
+  e lo segnala.
+
+Nella tabella delle tracce la barra **Posizione / audio** mostra, per ogni file, dove sta sulla
+timeline (grigio) e dove c'è davvero suono (blu). La scritta "BWF" indica che il file ha il
+timestamp. Se un file inizia o finisce in un punto inatteso, lo vedi subito.
+
+- **Logic**: *File → Esporta → Tutte le tracce come file audio*. Esporta dall'inizio del
+  progetto (o dal locator sinistro, uguale per tutte); il timestamp viene scritto.
+- **Reaper**: nel Render, tra le opzioni WAV, tieni attiva *Write BWF ('bext') chunk* e usa
+  lo stesso range per tutti gli stem.
 
 ---
 
@@ -272,8 +295,8 @@ nulla viene inviato in rete.
 ### 1 · Tracce
 - **Trascina i WAV** nel riquadro, oppure clicca "sceglili". Puoi aggiungerne altri in
   qualunque momento; non serve una cartella.
-- Tutti i file devono avere stesso sample rate e stessa lunghezza; altrimenti compare un
-  errore che dice quale file è diverso.
+- Tutti i file devono avere lo stesso sample rate (altrimenti compare un errore che dice
+  quale file è diverso). La lunghezza può essere diversa (vedi sezione 2).
 - Nella tabella:
   - **Ref**: scegli il Reference.
   - **Polarità**: auto / inverti / mantieni.
@@ -333,7 +356,8 @@ In fondo c'è il **report testuale completo**.
 - Scegli la **cartella di destinazione** (default: `Musica/Phase Aligner`). Ogni esportazione
   crea una sottocartella `NomeReference_data-ora`.
 - Dentro trovi:
-  - i **WAV allineati**, con stesso nome, formato, bit depth e lunghezza degli originali;
+  - i **WAV allineati**, con stesso nome, formato e bit depth degli originali, tutti lunghi
+    quanto la traccia più lunga (con il timestamp BWF dell'inizio comune);
   - `sum_before.wav` / `sum_after.wav`, le somme di controllo (float 32, non normalizzate);
   - `alignment_report.txt` / `.json`;
   - il report da condividere (vedi sotto).
@@ -517,7 +541,8 @@ L'output va in `CARTELLA/aligned_output/`. Tutte le opzioni sono nel `README.md`
 
 | Problema | Cosa fare |
 |---|---|
-| "sample rate diverso" / "lunghezza diversa" | riesporta tutte le tracce con stesso inizio/fine e stesso sample rate |
+| "sample rate diverso" | riesporta tutte le tracce con lo stesso sample rate |
+| ritardi enormi (decine di ms o più) su alcune tracce | probabilmente quei file non partono dallo stesso punto e non hanno il timestamp BWF: riesportali dallo stesso inizio |
 | Uno shift enorme (decine di ms) su un close mic | probabilmente ha agganciato il bleed: scegli un picco alternativo, alza il gate anti-bleed o cambia Reference |
 | "STIMA SCARTATA" su Kick Sub / tracce molto basse | è normale: lascia com'è, oppure inserisci un lag manuale |
 | "picchi periodici" su chitarra/basso | scegli il picco con il ritardo plausibile (pochi ms) e verifica con A/B |

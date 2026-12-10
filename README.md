@@ -27,8 +27,9 @@ python align_cli.py CARTELLA --list
 python align_cli.py CARTELLA -r Snare_Top --mode drums --stereo-link -x Click
 python align_cli.py CARTELLA -r Guitar_DI --mode guitar-bass
 ```
-Output in `CARTELLA/aligned_output/` (o `-o DIR`): WAV allineati con stessa lunghezza,
-sample rate e formato, `sum_before.wav` / `sum_after.wav` (float 32, non normalizzati),
+Output in `CARTELLA/aligned_output/` (o `-o DIR`): WAV allineati con stesso sample rate e
+formato, tutti lunghi quanto la traccia piu' lunga (lunghezze diverse ammesse; inizi diversi rimessi
+in fila con il timestamp BWF, riscritto in uscita), `sum_before.wav` / `sum_after.wav` (float 32, non normalizzati),
 `alignment_report.json` e `alignment_report.txt`. I file originali non vengono mai toccati.
 
 ## Opzioni principali

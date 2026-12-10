@@ -161,8 +161,16 @@ def test_upload_errors_and_consistency(server, sessions, tmp_path):
     sf.write(str(short), np.zeros(1000), 48000, subtype="PCM_24")
     call(base, token, "/api/upload?name=Corto.wav", short.read_bytes(), ctype="application/octet-stream")
     st = call(base, token, "/api/state")
-    assert st["consistency_error"]
+    assert st["consistency_error"] is None              # lunghezza diversa: ammessa
+    assert any("lunghezze diverse" in n for n in st["timeline"]["notes"])
+    corto = next(t for t in st["tracks"] if t["name"] == "Corto.wav")
+    assert corto["start_s"] == 0 and corto["audio_s"] is None   # file silenzioso
     call(base, token, "/api/remove", {"name": "Corto.wav"})
+    other = tmp_path / "Altro_sr.wav"
+    sf.write(str(other), np.zeros(1000), 44100, subtype="PCM_24")
+    call(base, token, "/api/upload?name=Altro_sr.wav", other.read_bytes(), ctype="application/octet-stream")
+    assert call(base, token, "/api/state")["consistency_error"]
+    call(base, token, "/api/remove", {"name": "Altro_sr.wav"})
     assert call(base, token, "/api/state")["consistency_error"] is None
     call(base, token, "/api/clear", {})
     assert call(base, token, "/api/state")["tracks"] == []

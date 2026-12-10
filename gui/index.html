@@ -20,7 +20,7 @@
     <div class="card-title">1 · Tracce</div>
     <div id="dropzone">
       <div class="dz-big">Trascina qui i file WAV</div>
-      <div class="dz-small">esportati dalla DAW con lo stesso inizio e la stessa lunghezza ·
+      <div class="dz-small">esportati dalla DAW dallo stesso inizio (la lunghezza può essere diversa) ·
         <label class="link">oppure sceglili<input type="file" id="file-input" accept=".wav,.wave,audio/wav" multiple hidden></label>
       </div>
       <div id="upload-status"></div>
@@ -29,7 +29,7 @@
     <table id="tracks-table" class="hidden">
       <thead><tr>
         <th class="nokit" title="Traccia di riferimento: non viene mai modificata">Ref</th>
-        <th>File</th><th>Formato</th><th>Durata</th>
+        <th>File</th><th>Formato</th><th title="Posizione sulla timeline comune: grigio = file, colore = dove c'è audio">Posizione / audio</th>
         <th class="kitcol" title="Kit mode: gruppo riconosciuto (dal nome o dall'audio); correggilo dal menu">Gruppo</th>
         <th title="Polarità: automatica oppure forzata">Polarità</th>
         <th class="nokit" title="Picco della correlazione da usare (dopo l'analisi)">Picco</th>
@@ -38,6 +38,7 @@
       </tr></thead>
       <tbody></tbody>
     </table>
+    <div id="timeline-info" class="muted small"></div>
     <div id="pairs-info" class="muted"></div>
     <div class="row-right"><button id="btn-clear" class="ghost small hidden">Rimuovi tutti</button></div>
   </section>
