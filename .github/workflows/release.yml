@@ -1,7 +1,7 @@
 # Build delle app autonome per Mac e Windows, test su macchine vere e pubblicazione della Release.
-# - push su main (o avvio manuale da Actions -> Run workflow): costruisce e prova, non pubblica;
-# - Release pubblicata dalla pagina GitHub (Releases -> Draft a new release, tag es. v0.5.0):
-#   costruisce, prova e allega alla Release i .dmg, l'installer .exe e lo zip portatile.
+# - push su main (o avvio manuale da Actions -> Run workflow): costruisce e prova; se la versione
+#   in version.py non ha ancora una Release (tag v<versione>), la crea e allega i file da sola;
+# - Release pubblicata a mano dalla pagina GitHub: costruisce, prova e allega i file a quella Release.
 name: Build e Release
 
 on:
@@ -23,6 +23,33 @@ env:
   PYTHON_VERSION: "3.12"
 
 jobs:
+  version:
+    name: Versione
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.v.outputs.publish }}
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(python3 -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('version.py').read()).group(1))")
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif gh release view "v$VER" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release v$VER gia' presente: solo build e test"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nuova versione $VER: la Release v$VER verra' creata a fine build"
+            echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: Test (Linux)
     runs-on: ubuntu-latest
@@ -190,8 +217,8 @@ jobs:
 
   release:
     name: Pubblica la Release
-    if: github.event_name == 'release'
-    needs: [test, build-mac, build-windows]
+    if: needs.version.outputs.publish == 'true'
+    needs: [version, test, build-mac, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -208,7 +235,10 @@ jobs:
           ls release/*-mac-arm64.dmg >/dev/null 2>&1 || echo "::warning::manca la build Apple Silicon (Mac di GitHub occupati): rilancia il job fallito per aggiungerla"
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.release.tag_name }}
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Phase Aligner ${{ needs.version.outputs.version }}
+          make_latest: true
           body_path: packaging/RELEASE_NOTES.md
           files: release/*
           fail_on_unmatched_files: true
