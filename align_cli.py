@@ -17,6 +17,8 @@ from pathlib import Path
 
 import audio_io
 import batch
+import kit
+import presets
 from profiles import PROFILES
 
 
@@ -76,8 +78,31 @@ def build_parser() -> argparse.ArgumentParser:
                     help="dopo l'allineamento, ottimizza la fase basse/medie con all-pass IIR")
     g3.add_argument("--spectral-range", type=float, nargs=2, metavar=("LO", "HI"),
                     help="range in Hz delle sezioni all-pass (drums 30 800, guitar-bass 40 1500)")
-    g3.add_argument("--spectral-max-sections", type=int, default=2, metavar="N",
-                    help="numero massimo di sezioni all-pass in cascata (default 2)")
+    g3.add_argument("--spectral-max-sections", type=int, default=None, metavar="N",
+                    help="numero massimo di sezioni all-pass in cascata, 1-4 (default 2; preset layering 4)")
+    g3.add_argument("--max-smear-ms", type=float, default=None, metavar="MS",
+                    help="limite di smearing dell'all-pass: ritardo di gruppo massimo sopra 200 Hz "
+                         "(default 1.5 ms; 0 = nessun limite)")
+    g5 = p.add_argument_group("batteria intera e preset (Milestone 5)")
+    g5.add_argument("--kit", action="store_true",
+                    help="Kit mode: riconosce i gruppi (kick, rullante, tom, ambienti, piatti), "
+                         "allinea dentro i gruppi, gli ambienti e i gruppi fra loro; --reference non serve")
+    g5.add_argument("--anchor", choices=kit.ANCHORS, default="snare",
+                    help="Kit mode: su cosa allineare gli ambienti (default snare)")
+    g5.add_argument("--keep-ambience", action="store_true",
+                    help="Kit mode: non spostare overhead e room, si allineano a loro i close mic")
+    g5.add_argument("--group", action="append", default=[], metavar="FILE=GRUPPO",
+                    help=f"Kit mode: corregge il gruppo di un file ({', '.join(kit.GROUP_CHOICES)})")
+    g5.add_argument("--no-link", action="store_true",
+                    help="Kit mode: non collegare i gruppi di close mic agli overhead")
+    g5.add_argument("--show-groups", action="store_true",
+                    help="Kit mode: mostra solo i gruppi riconosciuti ed esce")
+    g5.add_argument("--preset", choices=("layering",),
+                    help="'layering' = Layering DI + ampli: Reference DI, all-pass fino a 4 sezioni "
+                         "con limite di smearing, criterio miglior correlazione")
+    g5.add_argument("--amps-only", action="store_true",
+                    help="con --preset layering: ottimizza la somma dei soli ampli (Reference = ampli "
+                         "piu' forte, la DI diventa Target)")
     p.add_argument("--float-on-clip", action="store_true",
                    help="se uno shift frazionario supera 0 dBFS scrive quel file in float 32 invece di clippare")
     p.add_argument("--no-sums", action="store_true", help="non scrivere sum_before.wav / sum_after.wav")
@@ -156,29 +181,66 @@ def main(argv: list[str] | None = None) -> int:
         if args.list:
             list_files(args.input_dir)
             return 0
-        if not args.reference:
+        if not (args.reference or args.kit or args.preset):
             list_files(args.input_dir)
-            print("\nErrore: specifica il Reference con --reference NOME", file=sys.stderr)
+            print("\nErrore: specifica il Reference con --reference NOME (oppure usa --kit o --preset)",
+                  file=sys.stderr)
             return 2
         t0 = time.perf_counter()
         tracks = audio_io.load_folder(args.input_dir)
-        cfg = batch.SessionConfig(
-            reference=args.reference, mode=args.mode,
-            lag_min_ms=args.lag_min_ms, lag_max_ms=args.lag_max_ms,
-            stereo_link=args.stereo_link, links=_parse_links(args.link),
-            link_strategy=args.link_strategy, exclude=args.exclude,
-            polarity=args.polarity, invert=args.invert, keep_polarity=args.keep_polarity,
-            refine=args.refine, whole_file=args.whole_file,
-            gate_db=args.threshold_db, max_windows=args.max_windows,
-            force_low_confidence=args.force_low_confidence, snap_samples=args.snap,
-            n_alternatives=args.alternatives, peak_select=args.peak_select,
-            pick=_parse_picks(args.pick),
-            manual_lag={n: parse_lag_value(v, tracks[0].sample_rate)
-                        for n, v in (_split_assign(x, "--lag") for x in args.lag)},
-            spectral_phase=args.spectral_phase,
-            spectral_range=tuple(args.spectral_range) if args.spectral_range else None,
-            spectral_max_sections=args.spectral_max_sections)
-        session = batch.analyze_session(tracks, cfg)
+        smear = None if args.max_smear_ms == 0 else (1.5 if args.max_smear_ms is None else args.max_smear_ms)
+        if args.spectral_max_sections is not None and not 1 <= args.spectral_max_sections <= 4:
+            raise audio_io.SessionError("--spectral-max-sections deve essere fra 1 e 4")
+        if args.kit:
+            groups = dict(_split_assign(x, "--group") for x in args.group)
+            bad = [v for v in groups.values() if v not in kit.GROUP_CHOICES]
+            if bad:
+                raise audio_io.SessionError(f"gruppo sconosciuto {bad[0]!r}: usa uno di "
+                                            f"{', '.join(kit.GROUP_CHOICES)}")
+            if args.show_groups:
+                for nm, info in kit.classify_tracks(tracks, groups).items():
+                    print(f"{nm:32s} {info.group:10s} {info.category:9s} {info.role:7s} "
+                          f"({info.source}{'' if info.source != 'audio' else f', {info.confidence:.0%}'})")
+                return 0
+            kcfg = kit.KitConfig(
+                anchor=args.anchor, ambience="keep" if args.keep_ambience else "move",
+                groups=groups, exclude=args.exclude, polarity=args.polarity, invert=args.invert,
+                keep_polarity=args.keep_polarity, spectral_phase=args.spectral_phase,
+                spectral_max_sections=args.spectral_max_sections or 2,
+                spectral_max_smear_ms=smear, link_groups=not args.no_link,
+                gate_db=args.threshold_db, snap_samples=args.snap)
+            session = kit.analyze_kit(tracks, kcfg)
+        else:
+            common = dict(
+                mode=args.mode,
+                lag_min_ms=args.lag_min_ms, lag_max_ms=args.lag_max_ms,
+                stereo_link=args.stereo_link, links=_parse_links(args.link),
+                link_strategy=args.link_strategy, exclude=args.exclude,
+                polarity=args.polarity, invert=args.invert, keep_polarity=args.keep_polarity,
+                refine=args.refine, whole_file=args.whole_file,
+                gate_db=args.threshold_db, max_windows=args.max_windows,
+                force_low_confidence=args.force_low_confidence, snap_samples=args.snap,
+                n_alternatives=args.alternatives, peak_select=args.peak_select,
+                pick=_parse_picks(args.pick),
+                manual_lag={n: parse_lag_value(v, tracks[0].sample_rate)
+                            for n, v in (_split_assign(x, "--lag") for x in args.lag)},
+                spectral_phase=args.spectral_phase,
+                spectral_range=tuple(args.spectral_range) if args.spectral_range else None,
+                spectral_max_sections=args.spectral_max_sections or 2,
+                spectral_max_smear_ms=smear)
+            if args.preset == "layering":
+                over = {k: v for k, v in common.items() if k not in presets.LAYERING_DEFAULTS
+                        and k != "mode"}
+                if args.spectral_max_sections:
+                    over["spectral_max_sections"] = args.spectral_max_sections
+                if args.max_smear_ms is not None:
+                    over["spectral_max_smear_ms"] = smear
+                cfg, why = presets.layering_config(tracks, amps_only=args.amps_only,
+                                                   reference=args.reference, **over)
+                print(f"Preset Layering DI + ampli: {why}\n")
+            else:
+                cfg = batch.SessionConfig(reference=args.reference, **common)
+            session = batch.analyze_session(tracks, cfg)
         exported = None
         if not args.dry_run:
             out = Path(args.output) if args.output else Path(args.input_dir) / "aligned_output"

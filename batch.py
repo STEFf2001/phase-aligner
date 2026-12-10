@@ -75,6 +75,7 @@ class SessionConfig:
     spectral_phase: bool = False
     spectral_range: tuple[float, float] | None = None           # Hz, default dal profilo
     spectral_max_sections: int = 2
+    spectral_max_smear_ms: float | None = 1.5   # ritardo di gruppo massimo sopra 200 Hz (anti-smearing)
 
     def resolved_profile(self) -> Profile:
         return get_profile(self.mode).with_overrides(
@@ -132,6 +133,10 @@ class TrackDecision:
     corr_after: float | None = None
     warnings: list[str] = field(default_factory=list)
     aligned: np.ndarray | None = field(default=None, repr=False)
+    # Kit mode: con cosa e' stata confrontata la traccia (al posto del Reference globale)
+    compare_to: str | None = None
+    compare_before: np.ndarray | None = field(default=None, repr=False)
+    compare_after: np.ndarray | None = field(default=None, repr=False)
 
     def to_dict(self, sr: int) -> dict:
         d = {
@@ -152,6 +157,8 @@ class TrackDecision:
             "corr_after": None if self.corr_after is None else round(self.corr_after, 4),
             "warnings": list(self.warnings),
         }
+        if self.compare_to:
+            d["compared_to"] = self.compare_to
         if self.members:
             d["detected"] = [dict(m.result.to_dict(), member=m.label, windows=m.n_windows,
                                   chosen_rank=m.chosen_rank)
@@ -171,6 +178,7 @@ class Session:
     selection: WindowSelection
     groups: dict[str, list[str]]
     warnings: list[str] = field(default_factory=list)
+    kit: object | None = None            # kit.KitResult in Kit mode
 
     def decision(self, name: str) -> TrackDecision:
         for d in self.decisions:
@@ -385,7 +393,8 @@ def analyze_session(tracks: list[AudioTrack], cfg: SessionConfig) -> Session:
                              f"(~{1000.0 / m.result.periodicity_ms:.1f} Hz: segnale tonale, riff o "
                              "armoniche stazionarie): verifica il picco scelto o restringi la lag window")
             ph = next((c for c in alts if c.note == "PHAT puro"), None)
-            if ph is not None and m.track not in picks and ph.corr_if_applied >= alts[0].corr_if_applied - 0.02:
+            if cfg.peak_select == "phat" and ph is not None and m.track not in picks \
+                    and ph.corr_if_applied >= alts[0].corr_if_applied - 0.02:
                 warns.append(f"{pre}due stime del ritardo non concordano: {alts[0].lag_samples:.2f} smp "
                              f"(stima fine, usata) e {ph.lag_samples:.2f} smp (picco PHAT puro, #{ph.rank}, "
                              f"corr {ph.corr_if_applied:+.3f}); succede con microfoni dal suono molto diverso: "
@@ -493,7 +502,8 @@ def analyze_session(tracks: list[AudioTrack], cfg: SessionConfig) -> Session:
             f_rng = cfg.spectral_range or (profile.spectral_f_lo, profile.spectral_f_hi)
             chans = [y[:, c] for y in aligned for c in range(y.shape[1])]
             sp_res = spectral.optimize_allpass(ref_mono, chans, sr, f_range=f_rng,
-                                               max_sections=cfg.spectral_max_sections)
+                                               max_sections=cfg.spectral_max_sections,
+                                               max_smear_ms=cfg.spectral_max_smear_ms)
             if sp_res.applied:
                 aligned = [spectral.apply_allpass(y, sp_res.sections, sr) for y in aligned]
                 if sp_res.hf_polarity_flip:
@@ -655,6 +665,7 @@ def session_report_dict(session: Session, files: dict | None = None) -> dict:
             "n_alternatives": cfg.n_alternatives, "spectral_phase": cfg.spectral_phase,
             "spectral_range_hz": list(cfg.spectral_range) if cfg.spectral_range else None,
             "spectral_max_sections": cfg.spectral_max_sections,
+            "spectral_max_smear_ms": cfg.spectral_max_smear_ms,
             "snap_samples": cfg.snap_samples,
         },
         "groups": session.groups,
@@ -667,6 +678,8 @@ def session_report_dict(session: Session, files: dict | None = None) -> dict:
         "tracks": [d.to_dict(sr) for d in session.decisions],
         "warnings": session.warnings,
     }
+    if session.kit is not None:
+        rep["kit"] = session.kit.to_dict(sr)
     if files:
         for t in rep["tracks"]:
             w = files.get(t["name"])
@@ -693,12 +706,20 @@ def format_table(session: Session) -> str:
         det = "/".join(f"{m.result.lag_samples:.3f}" for m in d.members) or "-"
         psr = "/".join(f"{m.result.peak_to_sidelobe:.1f}" for m in d.members) or "-"
         nwin = "/".join(str(m.n_windows) for m in d.members) or "-"
-        role = "target" if not d.group else f"link:{d.group}"
+        if session.kit is not None:
+            role = d.group or "-"
+        else:
+            role = "target" if not d.group else f"link:{d.group}"
         if d.polarity_source == "invariata":
             role += " (invariata)"
         shift = -d.applied_lag + 0.0
         shift_s = f"{shift:+.0f}" if d.snapped or shift == 0 else f"{shift:+.3f}"
         peak = {"auto": "#1", "manuale": "man"}.get(d.selection, d.selection.split()[-1])
+        if session.kit is not None and d.members:
+            # Kit mode: stima effettivamente usata a ogni passo (il #1 o quello a correlazione migliore)
+            det = "/".join(f"{(m.chosen.lag_samples if m.chosen else m.result.lag_samples):.3f}"
+                           for m in d.members)
+            peak = "/".join(f"#{m.chosen_rank}" for m in d.members)
         if d.selection.startswith("pick"):
             peak += "*"
         sp = d.spectral_result
@@ -732,6 +753,13 @@ def format_report_text(session: Session) -> str:
         "",
         format_table(session),
     ]
+    if session.kit is not None:
+        import kit as kit_mod
+        head[4] = ("Convenzione: Kit mode. 'Shift' = spostamento totale applicato (interno al gruppo + "
+                   "blocco + ambienti). 'Corr' = correlazione con il riferimento della traccia "
+                   "(Reference del gruppo, overhead o ancoraggio: vedi KIT MODE). "
+                   "AP = sezioni all-pass applicate.")
+        head += ["", kit_mod.format_kit_text(session).rstrip()]
     alt_lines = []
     for d in session.decisions:
         for m in d.members:

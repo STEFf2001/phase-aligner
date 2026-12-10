@@ -70,8 +70,14 @@ def make_drum_bursts(sample_rate: int, duration_s: float, *, kind: str = "snare"
         times = np.arange(beat, duration_s - 0.5, 2 * beat)
     elif kind == "kick":
         times = np.arange(0.05, duration_s - 0.5, 2 * beat)
+    elif kind == "tom":
+        times = np.arange(3.25 * beat, duration_s - 0.5, 4 * beat)
+    elif kind == "floor":
+        times = np.arange(3.5 * beat, duration_s - 0.5, 4 * beat)
+    elif kind == "hat":
+        times = np.arange(0.5 * beat, duration_s - 0.5, beat)
     else:
-        raise ValueError("kind deve essere 'snare' o 'kick'")
+        raise ValueError("kind deve essere 'snare', 'kick', 'tom', 'floor' o 'hat'")
     for t0 in times:
         t0 = t0 + rng.uniform(-0.01, 0.01)       # leggero "umano"
         if kind == "snare":
@@ -80,6 +86,17 @@ def make_drum_bursts(sample_rate: int, duration_s: float, *, kind: str = "snare"
             freqs = np.concatenate([body, wires])
             w = np.concatenate([np.array([1.0, 0.5, 0.3]), np.full(48, 0.12)])
             decay, attack = 0.09, 0.0004
+        elif kind in ("tom", "floor"):
+            f0 = 142.0 if kind == "tom" else 88.0
+            body = np.array([f0, f0 * 1.5, f0 * 2.3])
+            stick = rng.uniform(1200, min(6000, nyq_safe), 30)
+            freqs = np.concatenate([body, stick])
+            w = np.concatenate([np.array([1.0, 0.45, 0.2]), np.full(30, 0.1)])
+            decay, attack = 0.22, 0.0006
+        elif kind == "hat":
+            freqs = rng.uniform(6000, min(14000, nyq_safe), 60)
+            w = np.full(60, 0.15)
+            decay, attack = 0.035, 0.0003
         else:
             body = np.array([55.0, 62.0, 110.0])
             click = rng.uniform(2000, min(5000, nyq_safe), 16)

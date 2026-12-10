@@ -118,11 +118,58 @@ def make_phase(folder: Path) -> dict:
     return {"Cab_MinPhase.wav": {"lag": ms(2.73), "inverted": False, "note": "fase minima"}}
 
 
+# Batteria intera per il Kit mode: ritardi (ms), guadagni e polarita' di ogni
+# sorgente in ogni microfono. Il nome "Track 09" e' volutamente anonimo (e' la
+# room): il Kit mode deve riconoscerlo dall'audio.
+KIT_DUR = 12.0
+KIT_MICS = {
+    #               sorgente: (ritardo ms, guadagno, segno)
+    "Kick In.wav":      {"kick": (0.30, 1.0, 1), "snare": (2.0, 0.06, 1), "hat": (2.5, 0.03, 1),
+                         "tom": (2.2, 0.03, 1), "floor": (2.0, 0.04, 1)},
+    "Kick Out.wav":     {"kick": (1.20, 0.8, -1), "snare": (2.8, 0.08, 1), "hat": (3.0, 0.03, 1),
+                         "tom": (2.9, 0.03, 1), "floor": (2.6, 0.05, 1)},
+    "Snare Top.wav":    {"snare": (0.15, 1.0, 1), "kick": (1.5, 0.12, 1), "hat": (0.8, 0.15, 1),
+                         "tom": (1.2, 0.08, 1), "floor": (1.6, 0.06, 1)},
+    "Snare Bottom.wav": {"snare": (0.45, 0.7, -1), "kick": (1.2, 0.15, 1), "hat": (1.0, 0.05, 1),
+                         "tom": (1.4, 0.05, 1), "floor": (1.3, 0.05, 1)},
+    "Tom 1.wav":        {"tom": (0.15, 1.0, 1), "snare": (1.1, 0.2, 1), "kick": (1.7, 0.1, 1),
+                         "hat": (1.2, 0.1, 1), "floor": (1.9, 0.08, 1)},
+    "Floor Tom.wav":    {"floor": (0.15, 1.0, 1), "snare": (1.6, 0.15, 1), "kick": (1.4, 0.1, 1),
+                         "hat": (2.2, 0.05, 1), "tom": (1.8, 0.08, 1)},
+    "HH.wav":           {"hat": (0.10, 1.0, 1), "snare": (0.9, 0.3, 1), "kick": (2.0, 0.05, 1),
+                         "tom": (1.3, 0.08, 1), "floor": (2.4, 0.04, 1)},
+    "OH L.wav":         {"kick": (3.6, 0.25, 1), "snare": (2.9, 0.5, 1), "hat": (2.4, 0.6, 1),
+                         "tom": (2.6, 0.4, 1), "floor": (3.4, 0.3, 1)},
+    "OH R.wav":         {"kick": (3.8, 0.25, 1), "snare": (3.3, 0.45, 1), "hat": (3.6, 0.3, 1),
+                         "tom": (3.0, 0.35, 1), "floor": (2.7, 0.45, 1)},
+    "Track 09.wav":     {"kick": (13.0, 0.3, 1), "snare": (12.5, 0.3, 1), "hat": (12.8, 0.2, 1),
+                         "tom": (12.6, 0.25, 1), "floor": (12.9, 0.25, 1)},
+}
+
+
+def make_kit(folder: Path) -> dict:
+    folder.mkdir(parents=True, exist_ok=True)
+    n = int(SR * KIT_DUR)
+    src = {k: synth.make_drum_bursts(SR, KIT_DUR, kind=k, seed=50 + i)
+           for i, k in enumerate(("kick", "snare", "tom", "floor", "hat"))}
+    for i, (name, spec) in enumerate(KIT_MICS.items()):
+        x = np.zeros(n)
+        for s_name, (d_ms, g, sign) in spec.items():
+            x += sign * g * synth.render(src[s_name], SR, n, d_ms * 1e-3 * SR)
+            if name == "Track 09.wav":   # prima riflessione della stanza
+                x += 0.5 * g * synth.render(src[s_name], SR, n, (d_ms + 6.0) * 1e-3 * SR)
+        x += synth.noise(n, 1e-4, seed=200 + i)
+        x *= 0.25 / max(np.max(np.abs(x)), 1e-9)
+        _write(folder, name, x, "PCM_24")
+    return {name: {s: {"ms": d, "gain": g, "inverted": sign < 0} for s, (d, g, sign) in spec.items()}
+            for name, spec in KIT_MICS.items()}
+
+
 def make_all(root: str | Path) -> dict[str, Path]:
     root = Path(root)
     out = {}
     for name, fn in (("drums", make_drums), ("kick", make_kick), ("guitar", make_guitar),
-                     ("phase", make_phase)):
+                     ("phase", make_phase), ("kit", make_kit)):
         folder = root / name
         truth = fn(folder)
         (folder / "ground_truth.json").write_text(json.dumps(truth, indent=2), encoding="utf-8")

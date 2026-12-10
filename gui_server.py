@@ -11,7 +11,8 @@ API (JSON salvo dove indicato):
   POST /api/remove {name}      POST /api/clear
   GET  /api/state              file caricati, coppie L/R, profili, ultimo risultato
   POST /api/analyze {config}   analisi -> tabella, report, viste grafiche
-  GET  /api/audio?kind=sum|pair&state=before|after[&track=F]   WAV di ascolto
+  POST /api/groups {groups}     Kit mode: gruppi riconosciuti (nome/audio/utente)
+  GET  /api/audio?kind=sum|pair|group&state=before|after[&track=F|&group=G]   WAV di ascolto
   POST /api/export {dest}      scrive WAV allineati + report + report da condividere
   GET  /api/download/export.zip   GET /api/download/report.zip
   POST /api/open {path}        apre una cartella nel Finder
@@ -48,6 +49,8 @@ import align_cli
 import audio_io
 import batch
 import diagnostics as dg
+import kit
+import presets
 import share_report
 from profiles import PROFILES
 from version import APP_NAME, __version__
@@ -135,6 +138,61 @@ class AppState:
 # --------------------------------------------------------------------------- #
 # Conversione configurazione GUI -> SessionConfig
 # --------------------------------------------------------------------------- #
+def _smear(c: dict) -> float | None:
+    v = c.get("max_smear_ms")
+    if v in (None, ""):
+        return 1.5
+    v = float(v)
+    return None if v <= 0 else v
+
+
+def _sections(c: dict, default: int = 2) -> int:
+    v = c.get("spectral_max_sections")
+    n = default if v in (None, "") else int(v)
+    if not 1 <= n <= 4:
+        raise audio_io.SessionError("Sezioni all-pass: da 1 a 4")
+    return n
+
+
+def kit_config_from_json(c: dict) -> kit.KitConfig:
+    tracks = c.get("tracks", {})
+    groups = {n: tc["group"] for n, tc in tracks.items() if tc.get("group") not in (None, "", "auto")}
+    return kit.KitConfig(
+        anchor=c.get("anchor", "snare"),
+        ambience="keep" if c.get("keep_ambience") else "move",
+        groups=groups,
+        exclude=[n for n, tc in tracks.items() if tc.get("exclude")],
+        polarity=c.get("polarity", "auto"),
+        invert=[n for n, tc in tracks.items() if tc.get("polarity") == "180"],
+        keep_polarity=[n for n, tc in tracks.items() if tc.get("polarity") == "0"],
+        spectral_phase=bool(c.get("spectral_phase")),
+        spectral_max_sections=_sections(c),
+        spectral_max_smear_ms=_smear(c),
+        link_groups=c.get("link_groups", True) is not False,
+        gate_db=None if c.get("threshold_db") in (None, "") else float(c["threshold_db"]),
+    )
+
+
+def analyze_from_json(c: dict, tracks: list[audio_io.AudioTrack]) -> tuple[batch.Session, str]:
+    """Analisi secondo il flusso scelto nella GUI: standard, kit o layering."""
+    wf = c.get("workflow", "standard")
+    if wf == "kit":
+        return kit.analyze_kit(tracks, kit_config_from_json(c)), ""
+    cfg = config_from_json(c, tracks[0].sample_rate)
+    if wf == "layering":
+        over = {k: getattr(cfg, k) for k in ("lag_min_ms", "lag_max_ms", "stereo_link", "link_strategy",
+                                             "exclude", "polarity", "invert", "keep_polarity",
+                                             "gate_db", "whole_file", "force_low_confidence",
+                                             "pick", "manual_lag", "spectral_range")}
+        over["spectral_max_sections"] = _sections(c, 4)
+        over["spectral_max_smear_ms"] = _smear(c)
+        ref = c.get("reference") or None
+        lcfg, why = presets.layering_config(tracks, amps_only=bool(c.get("amps_only")),
+                                            reference=ref, **over)
+        return batch.analyze_session(tracks, lcfg), why
+    return batch.analyze_session(tracks, cfg), ""
+
+
 def config_from_json(c: dict, sample_rate: int) -> batch.SessionConfig:
     def num(key):
         v = c.get(key)
@@ -150,7 +208,7 @@ def config_from_json(c: dict, sample_rate: int) -> batch.SessionConfig:
     if c.get("spectral_lo") not in (None, "") and c.get("spectral_hi") not in (None, ""):
         sp_range = (float(c["spectral_lo"]), float(c["spectral_hi"]))
     return batch.SessionConfig(
-        reference=c["reference"],
+        reference=c.get("reference") or "",
         mode=c.get("mode", "drums"),
         lag_min_ms=num("lag_min_ms"), lag_max_ms=num("lag_max_ms"),
         stereo_link=bool(c.get("stereo_link")),
@@ -168,6 +226,8 @@ def config_from_json(c: dict, sample_rate: int) -> batch.SessionConfig:
         manual_lag=manual,
         spectral_phase=bool(c.get("spectral_phase")),
         spectral_range=sp_range,
+        spectral_max_sections=_sections(c),
+        spectral_max_smear_ms=_smear(c),
     )
 
 
@@ -177,18 +237,23 @@ def session_view(session: batch.Session) -> dict:
     center = dg.strongest_hit(session.reference.mono, session.selection.windows)
     views = {}
     for d in session.decisions:
-        if d.role != "target":
+        if d.role == "excluded" or (d.role == "reference" and d.compare_to is None):
             continue
         t = session.track(d.name)
+        # in Kit mode ogni traccia si confronta con il proprio riferimento (gruppo/ambienti)
+        ref = d.compare_after if d.compare_after is not None else session.reference.mono
         views[d.name] = {
-            "zoom": dg.zoom_view(session.reference.mono, t.mono, al.to_mono(d.aligned), sr,
-                                 center, d.applied_lag),
+            "compare_to": d.compare_to,
+            "zoom": dg.zoom_view(ref, t.mono, al.to_mono(d.aligned), sr, center, d.applied_lag),
             "curves": [{"label": m.label, "chosen_rank": m.chosen_rank, **dg.curve_view(m.result),
                         "alternatives": [a.to_dict() for a in m.result.alternatives],
                         "periodicity_ms": m.result.periodicity_ms}
                        for m in d.members],
         }
-    return {"report": rep, "text": batch.format_report_text(session), "views": views}
+    out = {"report": rep, "text": batch.format_report_text(session), "views": views}
+    if session.kit is not None:
+        out["kit_groups"] = [{"label": g.label, "tracks": g.tracks} for g in session.kit.groups]
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -204,7 +269,22 @@ def preview_pair(state: AppState, kind: str, track: str | None) -> tuple[np.ndar
     s = state.session
     if kind == "sum":
         return batch.ab_sums(s)
+    if kind == "group":
+        if s.kit is None:
+            raise audio_io.SessionError("A/B per gruppo solo in Kit mode")
+        g = next((g for g in s.kit.groups if g.label == track), None)
+        if g is None:
+            raise audio_io.SessionError(f"gruppo {track} sconosciuto")
+        names = [n for n in g.tracks if s.decision(n).role in ("reference", "target")]
+        if not names:
+            raise audio_io.SessionError(f"gruppo {track} vuoto")
+        return (batch._mix([s.track(n).data for n in names]),
+                batch._mix([s.decision(n).aligned for n in names]))
     d = s.decision(track)
+    if d.compare_before is not None:
+        # Kit mode: la traccia insieme al proprio riferimento (prima e dopo)
+        return (batch._mix([d.compare_before[:, None], s.track(track).data]),
+                batch._mix([d.compare_after[:, None], d.aligned]))
     if d.role != "target":
         raise audio_io.SessionError(f"{track} non e' una traccia Target")
     ref = s.reference.data
@@ -337,6 +417,17 @@ def make_handler(state: AppState, token: str, server_ref: dict):
             t = state.add_file(unquote(name), self._body())
             self._json({"ok": True, "name": t.name, "format": t.describe_format()})
 
+        def api_post_groups(self, q):
+            c = json.loads(self._body() or b"{}")
+            with state.lock:
+                tr = state.sorted_tracks()
+                if not tr:
+                    return self._json({"groups": {}, "choices": kit.GROUP_CHOICES})
+                infos = kit.classify_tracks(tr, c.get("groups") or {})
+                self._json({"choices": kit.GROUP_CHOICES,
+                            "groups": {n: i.to_dict() for n, i in infos.items()},
+                            "di": getattr(presets.find_di(tr), "name", None)})
+
         def api_post_remove(self, q):
             state.remove(json.loads(self._body() or b"{}")["name"])
             self._json({"ok": True})
@@ -354,21 +445,23 @@ def make_handler(state: AppState, token: str, server_ref: dict):
                 msg = state.consistency_message()
                 if msg:
                     raise audio_io.SessionError(msg)
-                cfg = config_from_json(c, tr[0].sample_rate)
                 t0 = time.time()
-                session = batch.analyze_session(tr, cfg)
+                session, why = analyze_from_json(c, tr)
                 state.session = session
                 state.last_config = c
                 state.audio_cache.clear()
                 view = session_view(session)
                 view["elapsed_s"] = round(time.time() - t0, 2)
+                view["preset_note"] = why
                 self._json(view)
 
         def api_get_audio(self, q):
             kind = (q.get("kind") or ["sum"])[0]
             which = (q.get("state") or ["after"])[0]
             track = (q.get("track") or [None])[0]
-            if kind not in ("sum", "pair") or which not in ("before", "after"):
+            if kind == "group":
+                track = (q.get("group") or [None])[0]
+            if kind not in ("sum", "pair", "group") or which not in ("before", "after"):
                 return self._error("parametri audio non validi")
             self._send(200, preview_audio(state, kind, which, track), "audio/wav")
 

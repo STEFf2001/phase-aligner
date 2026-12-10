@@ -96,3 +96,16 @@ footer#player { position: fixed; left: 0; right: 0; bottom: 0; background: #fff;
 .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid #c6ccd5; border-top-color: var(--blue);
   border-radius: 50%; animation: spin .8s linear infinite; vertical-align: middle; margin-right: 6px; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.grid div.wide { grid-column: 1 / -1; }
+.wf + .wf { margin-top: 12px; }
+body:not(.kit) .kitcol { display: none; }
+.kit-box { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+.kit-box h4 { margin: 0 0 6px; font-size: 13px; }
+.octaves { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.octaves span { padding: 3px 7px; border-radius: 6px; background: #f1f3f6; font-size: 12px; font-variant-numeric: tabular-nums; }
+.octaves span.low { outline: 2px solid #c9d6e8; font-weight: 600; }
+.octaves span.pos { color: #1d6b45; } .octaves span.neg { color: #b0303f; }
+.step-off { color: var(--muted); text-decoration: line-through; }
+.ok-badge { background: #e8f4ee; color: #1d5c40; border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+.ko-badge { background: #fbeaec; color: #8f2331; border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+body.kit .nokit { display: none; }

@@ -40,21 +40,32 @@ def _env() -> dict:
 
 
 def _targets(session: batch.Session) -> list[batch.TrackDecision]:
-    return [d for d in session.decisions if d.role == "target"]
+    # in Kit mode anche la traccia "ferma" ha un suo confronto (overhead / gruppo)
+    return [d for d in session.decisions
+            if d.role == "target" or (d.role == "reference" and d.compare_to is not None)]
+
+
+def _refs(session: batch.Session, d: batch.TrackDecision) -> tuple[np.ndarray, np.ndarray, str]:
+    """Segnale di confronto prima e dopo: il Reference, oppure (Kit mode) il riferimento della traccia."""
+    if d.compare_before is not None:
+        return d.compare_before, d.compare_after, d.compare_to
+    r = session.reference.mono
+    return r, r, "Reference"
 
 
 def collect_diagnostics(session: batch.Session) -> dict:
     sr = session.sample_rate
-    ref = session.reference.mono
     before, after = batch.ab_sums(session)
     diag = {"octave_gain_db": {k: round(v, 2) for k, v in dg.octave_gain_db(before, after, sr).items()},
             "tracks": {}}
     for d in _targets(session):
         t = session.track(d.name)
+        rb, ra, rname = _refs(session, d)
         diag["tracks"][d.name] = {
-            "band_corr_before": {k: round(v, 3) for k, v in dg.band_correlations(ref, t.mono, sr).items()},
+            "compared_to": rname,
+            "band_corr_before": {k: round(v, 3) for k, v in dg.band_correlations(rb, t.mono, sr).items()},
             "band_corr_after": {k: round(v, 3) for k, v in
-                                dg.band_correlations(ref, al.to_mono(d.aligned), sr).items()},
+                                dg.band_correlations(ra, al.to_mono(d.aligned), sr).items()},
             "curve_near_peak": [dg.curve_near_peak(m.result) for m in d.members],
         }
     return diag
@@ -89,11 +100,30 @@ def build_markdown(session: batch.Session, diag: dict, user_notes: str = "") -> 
     L += ["", "## Risultati", "```", batch.format_report_text(session).strip(), "```"]
 
     L += ["", "## Correlazione per banda (prima -> dopo)",
-          "| Traccia | basse 20-200 Hz | medie 200-2k | alte 2k-16k |", "|---|---|---|---|"]
+          "| Traccia | confronto con | basse 20-200 Hz | medie 200-2k | alte 2k-16k |", "|---|---|---|---|---|"]
     for name, t in diag["tracks"].items():
         b, a = t["band_corr_before"], t["band_corr_after"]
-        L.append(f"| {name} | " + " | ".join(f"{b[k]:+.2f} -> {a[k]:+.2f}" for k in dg.BANDS) + " |")
+        L.append(f"| {name} | {t['compared_to']} | "
+                 + " | ".join(f"{b[k]:+.2f} -> {a[k]:+.2f}" for k in dg.BANDS) + " |")
 
+    if session.kit is not None:
+        k = session.kit
+        L += ["", "## Kit mode",
+              f"- Ancoraggio: {k.config.anchor}; ambienti: {k.config.ambience}; collegamento gruppi: "
+              f"{k.config.link_groups}; protezione basse: {k.config.low_guard_db:g} dB",
+              f"- Criterio di successo (ottave sotto 500 Hz >= 0 dB e nessuna traccia peggiorata): "
+              f"{'SI' if k.success_low and not k.worse_tracks else 'NO'}"
+              + (f" (peggiorate: {', '.join(k.worse_tracks)})" if k.worse_tracks else ""),
+              "", "| Gruppo | Reference | Tracce | Collegamento |", "|---|---|---|---|"]
+        for g in k.groups:
+            link = ("" if g.category == "ambience" else
+                    f"{al.samples_to_ms(-g.link_lag, sr):+.3f} ms {180 if g.link_inverted else 0}° "
+                    f"({g.link_reason})")
+            L.append(f"| {g.label} | {g.reference or '-'} | {', '.join(g.tracks)} | {link} |")
+        L += ["", "Gruppi riconosciuti:", ""]
+        for nm, info in k.infos.items():
+            L.append(f"- {nm}: {info.group} ({info.category}, {info.source}"
+                     + (f" {info.confidence:.0%}" if info.source == "audio" else "") + ")")
     L += ["", "## Somma di tutte le tracce: guadagno per ottava (dopo - prima, dB)",
           "Positivo = la somma e' piu' piena dopo l'allineamento (meno cancellazioni).", "",
           "| " + " | ".join(f"{k} Hz" for k in diag["octave_gain_db"]) + " |",
@@ -121,13 +151,16 @@ def build_figure_png(session: batch.Session, diag: dict) -> bytes:
     targets = _targets(session)[:12]
     rows = len(targets) + 1
     fig, axes = plt.subplots(rows, 2, figsize=(13, 2.3 * rows), squeeze=False)
-    ref = session.reference.mono
-    center = dg.strongest_hit(ref, session.selection.windows)
+    center = dg.strongest_hit(session.reference.mono, session.selection.windows)
 
     og = diag["octave_gain_db"]
     ax = axes[0][0]
-    ax.bar(list(og.keys()), list(og.values()),
-           color=["#2b7bba" if v >= 0 else "#d1495b" for v in og.values()])
+    bars = ax.bar(list(og.keys()), list(og.values()),
+                  color=["#2b7bba" if v >= 0 else "#d1495b" for v in og.values()])
+    for b, k in zip(bars, og.keys()):          # basse (sotto 500 Hz) in evidenza
+        if float(k) < 500:
+            b.set_edgecolor("k"); b.set_linewidth(1.2)
+    ax.axvspan(-0.5, sum(float(k) < 500 for k in og) - 0.5, color="#eef3fa", zorder=0)
     ax.axhline(0, color="k", lw=0.6)
     ax.set_title("Somma: guadagno per ottava dopo - prima (dB)", fontsize=9)
     ax.tick_params(labelsize=7)
@@ -143,15 +176,17 @@ def build_figure_png(session: batch.Session, diag: dict) -> bytes:
     ax.axvline(0, color="k", lw=0.6)
     ax.invert_yaxis()
     ax.legend(fontsize=7, loc="lower right")
-    ax.set_title("Phase Correlation Score con il Reference", fontsize=9)
+    ax.set_title("Phase Correlation Score con il " + ("riferimento della traccia" if session.kit else "Reference"),
+                 fontsize=9)
     ax.tick_params(labelsize=7)
 
     for row, d in enumerate(targets, start=1):
         t = session.track(d.name)
-        v = dg.zoom_view(ref, t.mono, al.to_mono(d.aligned), sr, center, d.applied_lag)
+        rb, ra, rname = _refs(session, d)
+        v = dg.zoom_view(ra, t.mono, al.to_mono(d.aligned), sr, center, d.applied_lag)
         tt = v["t0_ms"] + np.arange(len(v["ref"])) * v["dt_ms"]
         ax = axes[row][0]
-        ax.plot(tt, v["ref"], color="k", lw=0.9, label="Reference")
+        ax.plot(tt, v["ref"], color="k", lw=0.9, label=rname[:40])
         ax.plot(tt, v["before"], color="#d1495b", lw=0.7, alpha=0.7, label="prima")
         ax.plot(tt, v["after"], color="#2b7bba", lw=0.9, label="dopo")
         ax.set_title(f"{d.name}: shift {-d.applied_lag:+.2f} smp "

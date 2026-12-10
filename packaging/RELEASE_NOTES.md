@@ -28,6 +28,15 @@ Per sapere che Mac hai: menu  → Informazioni su questo Mac → "Chip" (Apple) 
    **Phase Aligner** nel menu Start e, se l'hai scelto, sul Desktop.
 3. Per disinstallarlo: Impostazioni → App → Phase Aligner → Disinstalla.
 
+## Novità della 0.6.0
+- **Batteria intera (Kit mode)**: carichi tutte le tracce della batteria e premi Analizza.
+  Gruppi riconosciuti (correggibili), allineamento dentro ogni gruppo, ambienti sull'ancoraggio
+  (rullante, kick o media) oppure fermi, gruppi collegati agli overhead, protezione sulle basse,
+  criterio di successo nel report, A/B di ogni gruppo.
+- **Layering DI + ampli**: preset per chitarra/basso, anche "solo ampli".
+- All-pass fino a 4 sezioni con limite di smearing.
+- Picco alternativo "PHAT puro" quando due stime del ritardo non concordano.
+
 ## Uso
 L'app si apre nel browser: trascina i WAV, scegli il Reference, premi **Analizza**, ascolta A/B ed
 esporta. La guida completa è nel pulsante **Guida** dell'app oppure in

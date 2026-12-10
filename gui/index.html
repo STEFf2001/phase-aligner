@@ -28,11 +28,12 @@
     <div id="consistency" class="alert hidden"></div>
     <table id="tracks-table" class="hidden">
       <thead><tr>
-        <th title="Traccia di riferimento: non viene mai modificata">Ref</th>
+        <th class="nokit" title="Traccia di riferimento: non viene mai modificata">Ref</th>
         <th>File</th><th>Formato</th><th>Durata</th>
+        <th class="kitcol" title="Kit mode: gruppo riconosciuto (dal nome o dall'audio); correggilo dal menu">Gruppo</th>
         <th title="Polarità: automatica oppure forzata">Polarità</th>
-        <th title="Picco della correlazione da usare (dopo l'analisi)">Picco</th>
-        <th title="Ritardo manuale da compensare, es. 3.1ms, 149smp, 106cm">Lag manuale</th>
+        <th class="nokit" title="Picco della correlazione da usare (dopo l'analisi)">Picco</th>
+        <th class="nokit" title="Ritardo manuale da compensare, es. 3.1ms, 149smp, 106cm">Lag manuale</th>
         <th title="Escludi dall'analisi e dall'export">Escludi</th><th></th>
       </tr></thead>
       <tbody></tbody>
@@ -44,6 +45,33 @@
   <section class="card" id="settings-card">
     <div class="card-title">2 · Impostazioni</div>
     <div class="grid">
+      <label class="wide">Cosa stai allineando
+        <select id="workflow">
+          <option value="standard">Tracce libere (scelgo io il Reference)</option>
+          <option value="kit">Batteria intera (Kit mode: gruppi automatici)</option>
+          <option value="layering">Layering DI + ampli (chitarra / basso)</option>
+        </select>
+      </label>
+    </div>
+    <div class="grid wf wf-kit hidden">
+      <label>Ancoraggio degli ambienti
+        <select id="anchor">
+          <option value="snare">rullante (suono più compatto)</option>
+          <option value="kick">kick</option>
+          <option value="kick+snare">media kick + rullante</option>
+        </select>
+      </label>
+      <label class="check"><input id="keep_ambience" type="checkbox"> Non spostare gli ambienti (i close mic si allineano agli overhead)</label>
+      <label class="check"><input id="link_groups" type="checkbox" checked> Collega i gruppi agli overhead (kick sui colpi di kick, rullante sui colpi di rullante…)</label>
+      <div class="muted small wide">Il Reference non serve: ogni gruppo usa il suo (Kick In, Snare Top, ogni tom per conto suo).
+        Una protezione annulla i passi che fanno perdere basse (63–250 Hz) alla somma del kit.</div>
+    </div>
+    <div class="grid wf wf-layering hidden">
+      <label class="check"><input id="amps_only" type="checkbox"> Ottimizza la somma dei soli ampli (la DI non va nel mix)</label>
+      <div class="muted small wide">Reference = DI (riconosciuta dal nome: DI, Direct, D.I., Dry), all-pass fino a 4 sezioni con
+        limite di smearing, scelta del picco per miglior correlazione. Con “soli ampli” il Reference è l'ampli più forte.</div>
+    </div>
+    <div class="grid wf wf-standard wf-layering">
       <label>Profilo
         <select id="mode">
           <option value="drums">Batteria (drums)</option>
@@ -77,6 +105,8 @@
         <label>Gate anti-bleed (dB)<input id="threshold_db" type="number" step="1" placeholder="dal profilo"></label>
         <label>All-pass da (Hz)<input id="spectral_lo" type="number" step="10" placeholder="dal profilo"></label>
         <label>All-pass a (Hz)<input id="spectral_hi" type="number" step="10" placeholder="dal profilo"></label>
+        <label>Sezioni all-pass max<input id="spectral_max_sections" type="number" min="1" max="4" step="1" placeholder="2 (layering 4)"></label>
+        <label title="Ritardo di gruppo massimo dell'all-pass sopra 200 Hz: oltre, l'attacco si 'spalma'. 0 = nessun limite">Limite smearing (ms)<input id="max_smear_ms" type="number" min="0" step="0.1" placeholder="1.5"></label>
         <label class="check"><input id="whole_file" type="checkbox"> Analizza l'intero file</label>
         <label class="check"><input id="force_low_confidence" type="checkbox"> Applica anche stime poco affidabili</label>
       </div>
@@ -89,6 +119,8 @@
 
   <section class="card hidden" id="results-card">
     <div class="card-title">3 · Risultati</div>
+    <div id="preset-note" class="muted"></div>
+    <div id="kit-summary"></div>
     <div id="summary"></div>
     <div id="session-warnings"></div>
     <div id="track-views"></div>

@@ -83,6 +83,21 @@ def apply_allpass(x: np.ndarray, sections: list[AllpassSection], sample_rate: in
     return sosfilt(sections_sos(sections, sample_rate), x, axis=0)
 
 
+SMEAR_FROM_HZ = 200.0   # sopra questa frequenza l'orecchio sente lo "spalmarsi" dei transienti
+
+
+def max_group_delay_ms(sections: list[AllpassSection], sample_rate: int,
+                       f_from: float = SMEAR_FROM_HZ) -> float:
+    """Ritardo di gruppo massimo della cascata da f_from Hz in su (misura dello smearing)."""
+    if not sections:
+        return 0.0
+    f = np.geomspace(f_from, 0.45 * sample_rate, 256)
+    _, h = sosfreqz(sections_sos(sections, sample_rate), worN=f, fs=sample_rate)
+    ph = np.unwrap(np.angle(h))
+    gd = -np.gradient(ph, 2 * np.pi * f) * 1000.0
+    return float(np.max(gd))
+
+
 def group_delay_ms(sections: list[AllpassSection], sample_rate: int, freq_hz: float) -> float:
     """Ritardo di gruppo dell'all-pass a una frequenza (ms)."""
     if not sections:
@@ -103,6 +118,7 @@ class SpectralPhaseResult:
     band_corr_after: float = 0.0
     band_hz: tuple[float, float] = (0.0, 0.0)
     group_delay_ms_1k: float = 0.0
+    max_group_delay_ms: float = 0.0    # massimo sopra SMEAR_FROM_HZ (smearing)
     reason: str = ""
 
     @property
@@ -125,6 +141,7 @@ class SpectralPhaseResult:
             "band_corr_before": round(self.band_corr_before, 4),
             "band_corr_after": round(self.band_corr_after, 4),
             "group_delay_ms_at_1khz": round(self.group_delay_ms_1k, 4),
+            "max_group_delay_ms_above_200hz": round(self.max_group_delay_ms, 4),
             "hf_polarity_flip": self.hf_polarity_flip,
             "reason": self.reason,
         }
@@ -176,7 +193,8 @@ def _band_corr(ref: np.ndarray, tgt: np.ndarray, sample_rate: int,
 def optimize_allpass(ref: np.ndarray, targets: list[np.ndarray], sample_rate: int, *,
                      f_range: tuple[float, float] = (30.0, 800.0),
                      max_sections: int = 2, min_gain: float = 0.01,
-                     allow_first_order: bool = True, q_max: float = 3.0) -> SpectralPhaseResult:
+                     allow_first_order: bool = True, q_max: float = 3.0,
+                     max_smear_ms: float | None = None) -> SpectralPhaseResult:
     """
     Cerca la cascata di all-pass che, applicata a TUTTI i `targets` (canali
     dello stesso gruppo: stesso filtro per preservare l'immagine stereo),
@@ -185,6 +203,9 @@ def optimize_allpass(ref: np.ndarray, targets: list[np.ndarray], sample_rate: in
 
     Vincoli anti-smearing: f0 di ogni sezione dentro `f_range` (le alte e i
     transienti restano intatti) e Q <= `q_max` (niente ringing di fase).
+    Con `max_smear_ms` la cascata non puo' superare quel ritardo di gruppo
+    sopra SMEAR_FROM_HZ: limite esplicito allo "spalmarsi" dei transienti,
+    indispensabile quando si usano 3-4 sezioni.
     """
     ref = al.to_mono(ref)
     tgts = [al.to_mono(t) for t in targets]
@@ -202,10 +223,17 @@ def optimize_allpass(ref: np.ndarray, targets: list[np.ndarray], sample_rate: in
     f_grid = np.geomspace(f_lo, f_hi, 32)
     q_grid = np.array([q for q in (0.35, 0.5, 0.71, 1.0, 1.5, 2.2, 3.0) if q <= q_max])
 
+    def smear_ok(extra: list[AllpassSection]) -> bool:
+        return max_smear_ms is None or \
+            max_group_delay_ms(sections + extra, sr) <= max_smear_ms
+
     for _ in range(max_sections):
         cands = [AllpassSection(2, f, q) for f in f_grid for q in q_grid]
         if allow_first_order:
             cands += [AllpassSection(1, f) for f in f_grid]
+        cands = [c for c in cands if smear_ok([c])]
+        if not cands:
+            break
         vals = [obj.value([c], base) for c in cands]
         best = cands[int(np.argmax(vals))]
         best_val = float(np.max(vals))
@@ -214,7 +242,8 @@ def optimize_allpass(ref: np.ndarray, targets: list[np.ndarray], sample_rate: in
         if best.order == 2:
             def fun(p):
                 f0, q = np.exp(p[0]), np.exp(p[1])
-                if not (f_lo <= f0 <= f_hi and 0.2 <= q <= q_max):
+                if not (f_lo <= f0 <= f_hi and 0.2 <= q <= q_max) or \
+                        not smear_ok([AllpassSection(2, f0, q)]):
                     return 1e3
                 return -obj.value([AllpassSection(2, f0, q)], base)
             res = minimize(fun, x0=[np.log(best.f0_hz), np.log(best.q)], method="Nelder-Mead",
@@ -223,14 +252,14 @@ def optimize_allpass(ref: np.ndarray, targets: list[np.ndarray], sample_rate: in
         else:
             def fun(p):
                 f0 = np.exp(p[0])
-                if not (f_lo <= f0 <= f_hi):
+                if not (f_lo <= f0 <= f_hi) or not smear_ok([AllpassSection(1, f0)]):
                     return 1e3
                 return -obj.value([AllpassSection(1, f0)], base)
             res = minimize(fun, x0=[np.log(best.f0_hz)], method="Nelder-Mead",
                            options={"xatol": 1e-3, "fatol": 1e-6, "maxiter": 100})
             cand = AllpassSection(1, float(np.exp(res.x[0])))
         cand_val = obj.value([cand], base)
-        if cand_val < best_val:
+        if cand_val < best_val or not smear_ok([cand]):
             cand, cand_val = best, best_val
         if cand_val - current < min_gain:
             break
@@ -253,6 +282,7 @@ def optimize_allpass(ref: np.ndarray, targets: list[np.ndarray], sample_rate: in
     result.corr_after = float(np.mean([al.phase_correlation(ref, t) for t in filt]))
     result.band_corr_after = float(np.mean([_band_corr(ref, t, sr, band) for t in filt]))
     result.group_delay_ms_1k = group_delay_ms(sections, sr, 1000.0)
+    result.max_group_delay_ms = max_group_delay_ms(sections, sr)
     if result.corr_after - result.corr_before >= min_gain and \
             result.band_corr_after >= result.band_corr_before:
         result.applied = True

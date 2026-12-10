@@ -7,7 +7,9 @@ const S = {
   tracks: [], pairs: [], profiles: {}, reference: null,
   per: {},            // per-traccia: {polarity, exclude, pick, manual_lag}
   result: null, busy: false,
+  kitInfo: {}, groupChoices: [], refManual: false,
 };
+const WF = () => $("#workflow").value;
 
 // ------------------------------------------------------------------ API
 async function api(path, opts = {}) {
@@ -42,12 +44,37 @@ async function refreshState() {
   if (!$("#export-dest").value) $("#export-dest").value = st.default_export;
   const names = S.tracks.map((t) => t.name);
   if (!names.includes(S.reference)) S.reference = guessReference(names);
-  for (const n of names) if (!S.per[n]) S.per[n] = { polarity: "auto", exclude: false, pick: 1, manual_lag: "" };
+  for (const n of names) if (!S.per[n]) S.per[n] = { polarity: "auto", exclude: false, pick: 1, manual_lag: "", group: "auto" };
   for (const n of Object.keys(S.per)) if (!names.includes(n)) delete S.per[n];
   const c = $("#consistency");
   c.textContent = st.consistency_error || "";
   c.classList.toggle("hidden", !st.consistency_error);
+  if (WF() === "kit") await refreshGroups(); else renderTracks();
+}
+
+// Kit mode: gruppi riconosciuti dal server (nome del file, poi audio; la scelta utente vince)
+async function refreshGroups() {
+  const groups = {};
+  for (const [n, p] of Object.entries(S.per)) if (p.group && p.group !== "auto") groups[n] = p.group;
+  try {
+    const r = await post("/api/groups", { groups });
+    S.kitInfo = r.groups; S.groupChoices = r.choices;
+  } catch (e) { toast(e.message, true); }
   renderTracks();
+}
+
+function applyWorkflow() {
+  const wf = WF();
+  document.body.classList.toggle("kit", wf === "kit");
+  document.querySelectorAll(".wf").forEach((el) => el.classList.toggle("hidden", !el.classList.contains("wf-" + wf)));
+  if (wf === "kit") { $("#mode").value = "drums"; applyProfileDefaults(); refreshGroups(); }
+  else if (wf === "layering") {
+    $("#mode").value = "guitar-bass"; applyProfileDefaults();
+    $("#peak_select").value = "corr"; $("#spectral_phase").checked = true;
+    const di = S.tracks.map((t) => t.name).find((n) => /(^|[^a-z])(di|d\.i\.?|direct|dry)([^a-z]|$)/i.test(n.replace(/_/g, " ")));
+    if (di && !S.refManual) S.reference = di;
+    renderTracks();
+  } else renderTracks();
 }
 
 function guessReference(names) {
@@ -65,7 +92,9 @@ function renderTracks() {
   const resTracks = S.result ? Object.fromEntries(S.result.report.tracks.map((t) => [t.name, t])) : {};
   for (const t of S.tracks) {
     const p = S.per[t.name];
-    const isRef = t.name === S.reference;
+    const kitMode = WF() === "kit";
+    const isRef = !kitMode && t.name === S.reference;
+    const ki = S.kitInfo[t.name];
     const tr = document.createElement("tr");
     const det = resTracks[t.name] && resTracks[t.name].detected ? resTracks[t.name].detected[0] : null;
     let pickOpts = `<option value="1">#1 (principale)</option>`;
@@ -74,20 +103,26 @@ function renderTracks() {
         `<option value="${a.rank}" title="corr ${fmtSigned(a.corr_if_applied, 2)}">#${a.rank} · ${a.lag_ms.toFixed(3)} ms${a.note ? " · " + esc(a.note) : ""}</option>`).join("");
     }
     tr.innerHTML = `
-      <td><input type="radio" name="ref" ${isRef ? "checked" : ""}></td>
+      <td class="nokit"><input type="radio" name="ref" ${isRef ? "checked" : ""} ${kitMode ? "disabled title='Kit mode: Reference automatici per gruppo'" : ""}></td>
       <td><b>${esc(t.name)}</b></td>
       <td class="muted small">${esc(t.format)}</td>
       <td class="muted small">${t.duration_s.toFixed(2)} s</td>
+      <td class="kitcol"><select class="grp">
+            <option value="auto">auto${ki ? " · " + esc(ki.group) + (ki.source === "audio" ? ` (audio ${Math.round(ki.confidence * 100)}%)` : "") : ""}</option>
+            ${S.groupChoices.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("")}
+          </select></td>
       <td><select class="pol" ${isRef ? "disabled" : ""}>
             <option value="auto">auto</option><option value="0">0° (mai invertire)</option><option value="180">180° (inverti)</option>
           </select></td>
-      <td><select class="pick" ${isRef || !det ? "disabled" : ""}>${pickOpts}</select></td>
-      <td><input type="text" class="lag" placeholder="es. 3.1ms" ${isRef ? "disabled" : ""} value="${esc(p.manual_lag)}"></td>
+      <td class="nokit"><select class="pick" ${isRef || !det ? "disabled" : ""}>${pickOpts}</select></td>
+      <td class="nokit"><input type="text" class="lag" placeholder="es. 3.1ms" ${isRef ? "disabled" : ""} value="${esc(p.manual_lag)}"></td>
       <td><input type="checkbox" class="exc" ${isRef ? "disabled" : ""} ${p.exclude ? "checked" : ""}></td>
       <td><button class="ghost small rm" title="Rimuovi">✕</button></td>`;
     tr.querySelector(".pol").value = p.polarity;
     tr.querySelector(".pick").value = String(p.pick || 1);
-    tr.querySelector("input[name=ref]").onchange = () => { S.reference = t.name; renderTracks(); };
+    tr.querySelector(".grp").value = p.group || "auto";
+    tr.querySelector(".grp").onchange = (e) => { p.group = e.target.value; refreshGroups(); };
+    tr.querySelector("input[name=ref]").onchange = () => { S.reference = t.name; S.refManual = true; renderTracks(); };
     tr.querySelector(".pol").onchange = (e) => { p.polarity = e.target.value; };
     tr.querySelector(".pick").onchange = (e) => { p.pick = Number(e.target.value); p.manual_lag = ""; analyze(); };
     tr.querySelector(".lag").onchange = (e) => { p.manual_lag = e.target.value.trim(); };
@@ -95,7 +130,7 @@ function renderTracks() {
     tr.querySelector(".rm").onclick = async () => { await post("/api/remove", { name: t.name }); await refreshState(); };
     tb.appendChild(tr);
   }
-  $("#pairs-info").textContent = S.pairs.length
+  $("#pairs-info").textContent = WF() === "kit" ? "" : S.pairs.length
     ? "Coppie L/R riconosciute (attive con Stereo link): " + S.pairs.map((p) => p.join(" + ")).join(", ")
     : "";
   $("#btn-analyze").disabled = S.tracks.length < 2 || S.busy;
@@ -150,12 +185,17 @@ function buildConfig() {
   const v = (id) => $("#" + id).value;
   const ch = (id) => $("#" + id).checked;
   const tracks = {};
+  const wf = WF();
   for (const [n, p] of Object.entries(S.per)) {
-    if (n === S.reference) continue;
-    tracks[n] = { polarity: p.polarity, exclude: p.exclude, pick: p.pick, manual_lag: p.manual_lag };
+    if (wf !== "kit" && n === S.reference) continue;
+    tracks[n] = { polarity: p.polarity, exclude: p.exclude, pick: p.pick, manual_lag: p.manual_lag, group: p.group };
   }
+  // layering: Reference automatico (DI o ampli piu' forte) salvo scelta esplicita
+  const ref = wf === "kit" ? "" : (wf === "layering" && !S.refManual ? "" : S.reference);
   return {
-    reference: S.reference, mode: v("mode"), lag_min_ms: v("lag_min_ms"), lag_max_ms: v("lag_max_ms"),
+    workflow: wf, anchor: v("anchor"), keep_ambience: ch("keep_ambience"), link_groups: ch("link_groups"),
+    amps_only: ch("amps_only"), spectral_max_sections: v("spectral_max_sections"), max_smear_ms: v("max_smear_ms"),
+    reference: ref, mode: v("mode"), lag_min_ms: v("lag_min_ms"), lag_max_ms: v("lag_max_ms"),
     stereo_link: ch("stereo_link"), link_strategy: v("link_strategy"), spectral_phase: ch("spectral_phase"),
     peak_select: v("peak_select"), polarity: v("polarity"), threshold_db: v("threshold_db"),
     spectral_lo: v("spectral_lo"), spectral_hi: v("spectral_hi"),
@@ -164,7 +204,7 @@ function buildConfig() {
 }
 
 async function analyze() {
-  if (S.busy || !S.reference) return;
+  if (S.busy || (!S.reference && WF() !== "kit")) return;
   S.busy = true;
   $("#btn-analyze").disabled = true;
   $("#analyze-status").innerHTML = `<span class="spinner"></span>Analisi in corso…`;
@@ -197,8 +237,42 @@ function corrCell(before, after) {
   return `<td class="num">${fmtSigned(before)}</td><td class="num ${cls}">${fmtSigned(after)}</td>`;
 }
 
+function renderKit(k) {
+  const lowSet = new Set(["31.5", "63", "125", "250"]);
+  const oct = Object.entries(k.octave_gain_db).map(([o, g]) =>
+    `<span class="${lowSet.has(o) ? "low" : ""} ${g >= 0.05 ? "pos" : (g < -0.05 ? "neg" : "")}">${o} Hz ${fmtSigned(g, 1)} dB</span>`).join("");
+  const ok = k.success.low_octaves_ok && !k.success.worse_tracks.length;
+  const anc = { snare: "rullante", kick: "kick", "kick+snare": "media kick + rullante" }[k.anchor];
+  let h = `<div class="kit-box"><h4>Kit mode · ${ok ? '<span class="ok-badge">criterio raggiunto</span>' : '<span class="ko-badge">criterio non raggiunto</span>'}</h4>
+    <div class="small">Ancoraggio: <b>${anc}</b> · ambienti ${k.ambience === "keep" ? "fermi (si allineano i close mic)" : "allineati all'ancoraggio"}
+    · collegamento gruppi: ${k.link_groups ? "sì" : "no"}</div>
+    <div class="small" style="margin-top:6px">Somma dell'intero kit, guadagno per ottava (dopo − prima; in evidenza le basse):</div>
+    <div class="octaves">${oct}</div>
+    <div class="small">Ottave sotto 500 Hz ≥ 0 dB: <b>${k.success.low_octaves_ok ? "sì" : "no"}</b> ·
+      tracce con correlazione peggiorata: <b>${k.success.worse_tracks.length ? esc(k.success.worse_tracks.join(", ")) : "nessuna"}</b></div></div>`;
+  h += `<div class="kit-box"><h4>Gruppi</h4><table class="summary-table"><thead><tr><th>Gruppo</th><th>Reference</th><th>Tracce</th><th>Collegamento</th><th></th></tr></thead><tbody>`;
+  for (const g of k.groups) {
+    const link = g.category === "ambience" ? "" :
+      (g.link_reason === "collegato" ? `${fmtSigned(-g.link_lag_ms)} ms${g.link_inverted ? " · 180°" : ""} (corr ${fmtSigned(g.link_corr_before, 2)} → ${fmtSigned(g.link_corr_after, 2)})` : esc(g.link_reason || ""));
+    h += `<tr><td><b>${esc(g.label)}</b></td><td>${esc(g.reference || "—")}</td><td class="small">${g.tracks.map(esc).join(", ")}</td>
+      <td class="small">${link}</td><td><button class="ghost small gl" data-g="${esc(g.label)}">Ascolta il gruppo</button></td></tr>`;
+  }
+  h += `</tbody></table></div><div class="kit-box"><h4>Passi (protezione sulle basse)</h4>`;
+  k.steps.forEach((st, i) => {
+    const d = st.octave_delta_db || {};
+    const dl = ["63", "125", "250"].filter((o) => o in d).map((o) => `${o} Hz ${fmtSigned(d[o], 1)}`).join(" · ");
+    h += `<div class="small ${st.applied ? "" : "step-off"}">${i + 1}. <b>${esc(st.title)}</b>: ${esc(st.reason)}${dl ? ` <span class="muted">[${dl} dB]</span>` : ""}</div>`;
+  });
+  h += `</div>`;
+  $("#kit-summary").innerHTML = h;
+  document.querySelectorAll("#kit-summary .gl").forEach((b) => b.onclick = () => { $("#pl-source").value = "group:" + b.dataset.g; Player.load(); });
+}
+
 function renderResults() {
   const rep = S.result.report;
+  const kitMode = !!rep.kit;
+  $("#preset-note").textContent = S.result.preset_note ? "Preset: " + S.result.preset_note : "";
+  if (kitMode) renderKit(rep.kit); else $("#kit-summary").innerHTML = "";
   $("#results-card").classList.remove("hidden");
   $("#export-card").classList.remove("hidden");
   $("#player").classList.remove("hidden");
@@ -207,16 +281,17 @@ function renderResults() {
     <th class="num">Corr. prima</th><th class="num">Corr. dopo</th></tr></thead><tbody>`;
   for (const t of rep.tracks) {
     if (t.role === "excluded") { h += `<tr class="muted"><td>${esc(t.name)}</td><td>escluso</td><td colspan="7"></td></tr>`; continue; }
-    if (t.role === "reference") {
+    if (t.role === "reference" && !kitMode) {
       h += `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge">REFERENCE</span></td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td>0°</td><td></td><td class="num">+1.000</td><td class="num">+1.000</td></tr>`;
       continue;
     }
     const badges = [];
-    if (t.group) badges.push(`<span class="badge">link ${esc(t.group)}</span>`);
+    if (t.group) badges.push(`<span class="badge">${kitMode ? esc(t.group) : "link " + esc(t.group)}</span>`);
+    if (kitMode && t.role === "reference") badges.push(`<span class="badge">fermo</span>`);
     if (t.polarity_source === "invariata") badges.push(`<span class="badge inv">invariata</span>`);
     if (t.spectral_phase && t.spectral_phase.applied) badges.push(`<span class="badge ap" title="${esc(t.spectral_phase.label)}">all-pass</span>`);
     const sel = t.peak_selection === "auto" ? "#1" : (t.peak_selection === "manuale" ? `<span class="badge man">manuale</span>` : esc(t.peak_selection));
-    h += `<tr><td><b>${esc(t.name)}</b> ${badges.join("")}</td><td>target</td>
+    h += `<tr><td><b>${esc(t.name)}</b> ${badges.join("")}</td><td>${kitMode ? (t.compared_to ? "vs " + esc(t.compared_to) : "") : "target"}</td>
       <td class="num">${t.compensated_lag_ms.toFixed(3)}</td><td class="num">${fmtSigned(t.applied_shift_samples, 2)}</td>
       <td class="num">${t.compensated_lag_cm.toFixed(1)}</td>
       <td>${t.polarity_deg === 180 ? '<span class="badge inv">180°</span>' : "0°"}${t.polarity_source === "forzata" ? " *" : ""}</td>
@@ -224,7 +299,7 @@ function renderResults() {
   }
   h += `</tbody></table>
     <div class="muted small">Ritardo = quanto il Target arrivava in ritardo sul Reference · Shift = spostamento applicato
-    (negativo = anticipato) · Corr. = Phase Correlation Score con il Reference (+1 in fase, 0 scorrelato, −1 in controfase).</div>`;
+    (negativo = anticipato) · Corr. = Phase Correlation Score con ${kitMode ? "il riferimento della traccia (Reference del gruppo, overhead o ancoraggio)" : "il Reference"} (+1 in fase, 0 scorrelato, −1 in controfase).</div>`;
   $("#summary").innerHTML = h;
   $("#session-warnings").innerHTML = (rep.warnings || []).map((w) => `<div class="warn">${esc(w)}</div>`).join("");
   $("#report-text").textContent = S.result.text;
@@ -232,8 +307,8 @@ function renderResults() {
   const box = $("#track-views");
   box.innerHTML = "";
   for (const t of rep.tracks) {
-    if (t.role !== "target") continue;
     const v = S.result.views[t.name];
+    if (!v) continue;
     const div = document.createElement("div");
     div.className = "tv";
     const sp = t.spectral_phase;
@@ -243,17 +318,17 @@ function renderResults() {
       <div class="tv-head">
         <div><span class="tv-name">${esc(t.name)}</span>
           <span class="muted small"> shift ${fmtSigned(t.applied_shift_samples, 2)} campioni · ${t.compensated_lag_ms.toFixed(3)} ms · ${t.polarity_deg}°${spTxt}</span></div>
-        <button class="ghost small listen">Ascolta con il Reference</button>
+        <button class="ghost small listen">Ascolta con ${v.compare_to ? esc(v.compare_to) : "il Reference"}</button>
       </div>
       ${(t.warnings || []).map((w) => `<div class="warn">${esc(w)}</div>`).join("")}
       <div class="tv-grid">
         <div><canvas class="zoom"></canvas>
-          <div class="legend"><span><span class="sw" style="background:#1d2330"></span>Reference</span>
+          <div class="legend"><span><span class="sw" style="background:#1d2330"></span>${v.compare_to ? esc(v.compare_to) : "Reference"}</span>
             <label><input type="checkbox" class="sh-b" checked><span class="sw" style="background:#d1495b"></span>prima</label>
             <label><input type="checkbox" class="sh-a" checked><span class="sw" style="background:#2b7bba"></span>dopo</label>
             <span>attacco più forte, ogni traccia normalizzata</span></div></div>
         <div><canvas class="curve"></canvas>
-          <div class="legend">Correlazione GCC-PHAT sul ritardo (ms). Clicca un picco per usarlo.</div>
+          <div class="legend">Correlazione GCC-PHAT sul ritardo (ms).${kitMode ? "" : " Clicca un picco per usarlo."}</div>
           <div class="peaks"></div></div>
       </div>`;
     box.appendChild(div);
@@ -264,7 +339,7 @@ function renderResults() {
     draw();
     const cc = div.querySelector("canvas.curve");
     drawCurves(cc, v.curves);
-    cc.onclick = (e) => pickFromCanvas(e, cc, t.name, v.curves);
+    if (!kitMode) cc.onclick = (e) => pickFromCanvas(e, cc, t.name, v.curves);
     const pk = div.querySelector(".peaks");
     const c0 = v.curves[0];
     if (c0) {
@@ -273,7 +348,7 @@ function renderResults() {
         b.className = a.rank === c0.chosen_rank ? "chosen" : "";
         b.title = `forza ${a.strength.toFixed(2)} · polarità ${a.polarity_deg}° · offset ${fmtSigned(a.offset_from_main_ms)} ms`;
         b.textContent = `#${a.rank}  ${a.lag_ms.toFixed(3)} ms  corr ${fmtSigned(a.corr_if_applied, 2)}` + (a.note ? `  (${a.note})` : "");
-        b.onclick = () => choosePeak(t.name, a.rank);
+        if (kitMode) b.disabled = true; else b.onclick = () => choosePeak(t.name, a.rank);
         pk.appendChild(b);
       }
       if (c0.periodicity_ms) {
@@ -385,9 +460,11 @@ const Player = {
   async setSources() {
     const sel = $("#pl-source");
     const prev = sel.value;
-    sel.innerHTML = `<option value="sum">Somma di tutte le tracce</option>` +
-      S.result.report.tracks.filter((t) => t.role === "target")
-        .map((t) => `<option value="pair:${esc(t.name)}">Reference + ${esc(t.name)}</option>`).join("");
+    const views = S.result.views;
+    sel.innerHTML = `<option value="sum">Somma di tutte le tracce${S.result.report.kit ? " (kit completo)" : ""}</option>` +
+      (S.result.kit_groups || []).map((g) => `<option value="group:${esc(g.label)}">Solo gruppo ${esc(g.label)}</option>`).join("") +
+      S.result.report.tracks.filter((t) => views[t.name])
+        .map((t) => `<option value="pair:${esc(t.name)}">${views[t.name].compare_to ? esc(t.name) + " + " + esc(views[t.name].compare_to) : "Reference + " + esc(t.name)}</option>`).join("");
     if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
     this.clear();
     await this.load();
@@ -398,7 +475,8 @@ const Player = {
     const wasPlaying = this.playing;
     this.stop();
     if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const q = v === "sum" ? "kind=sum" : `kind=pair&track=${encodeURIComponent(v.slice(5))}`;
+    const q = v === "sum" ? "kind=sum" : (v.startsWith("group:") ? `kind=group&group=${encodeURIComponent(v.slice(6))}`
+                                                                  : `kind=pair&track=${encodeURIComponent(v.slice(5))}`);
     $("#pl-status").innerHTML = `<span class="spinner"></span>Preparazione audio…`;
     try {
       const [a, b] = await Promise.all(["before", "after"].map(async (st) => {
@@ -616,6 +694,7 @@ async function init() {
       Phase Aligner è stato chiuso. Puoi chiudere questa finestra.</div>`;
   };
   $("#mode").onchange = applyProfileDefaults;
+  $("#workflow").onchange = () => { S.result = null; hideResults(); applyWorkflow(); };
   await refreshState();
   applyProfileDefaults();
   setInterval(() => post("/api/heartbeat").catch(() => {}), 30000);

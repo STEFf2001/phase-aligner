@@ -179,6 +179,62 @@ Nota: se nel report compare "la sezione del 1° ordine porta a −180° la fase 
 significa che alle alte frequenze la traccia risulta di fatto con polarità invertita. Di
 solito è giusto (è ciò che migliora la somma), ma controlla a orecchio.
 
+### Batteria intera (Kit mode)
+Con una sola Reference per tutta la batteria il risultato non è buono: il kick verrebbe allineato
+sul rientro del rullante, i tom sul rullante e così via. Il **Kit mode** lavora come un fonico:
+
+1. **Riconosce i gruppi** dal nome del file:
+   - Kick In/Out/Sub → *Kick*;
+   - Snare Top/Bottom → *Rullante*;
+   - Tom 1, Tom 2, Floor → un gruppo per ogni tom;
+   - OH, Room, Mono Room → *Ambienti*;
+   - HH, Ride → piatti.
+
+   Se il nome non basta (es. "Track 09"), guarda l'audio: in quale banda c'è energia e con quali
+   altre tracce coincidono gli attacchi. Nella colonna **Gruppo** vedi la scelta e puoi correggerla
+   dal menu (anche "Escludi" o "Altro").
+2. **Allinea dentro ogni gruppo** sul suo Reference (Kick In, Snare Top, ogni tom per conto suo),
+   con le finestre sui colpi di *quello* strumento. Polarità e all-pass come sempre.
+3. **Allinea gli ambienti** (overhead in coppia, room) all'**ancoraggio**: rullante (default),
+   kick, oppure la media dei due.
+4. **Collega i gruppi agli overhead**: ogni gruppo si sposta in blocco per sommare al meglio
+   con gli overhead sul proprio strumento. Gli scarti interni del gruppo restano quelli del passo 2.
+   Si usano solo i colpi propri: gli attacchi che in un altro close mic sono più forti
+   (rientro) e i "rimbalzi" nella coda dello stesso colpo vengono scartati.
+5. **Protezioni**:
+   - tom e piatti con stima poco affidabile restano fermi;
+   - ogni passo viene giudicato sul risultato finale. Se fa perdere più di 0,5 dB alla somma
+     del kit a 63/125/250 Hz viene annullato e segnalato.
+
+Con **"Non spostare gli ambienti"** overhead e room restano dove sono e sono i close mic ad
+andare verso di loro: l'immagine stereo resta quella registrata.
+
+Nota: con il collegamento attivo le due scelte (ambienti spostati o fermi, e quale ancoraggio)
+danno lo stesso kit, salvo uno spostamento complessivo di pochi ms. Cambia solo quale traccia
+resta ferma.
+
+Il report mostra per ogni gruppo il Reference, gli spostamenti, la polarità e la correlazione
+prima → dopo. Mostra anche il guadagno per ottava della somma del kit, con le basse in evidenza,
+e il **criterio di successo**: somma ≥ 0 dB in tutte le ottave sotto 500 Hz e nessuna traccia
+peggiorata. Nel player puoi ascoltare in A/B la somma completa, ogni gruppo da solo e ogni
+traccia con il suo riferimento.
+
+### Layering DI + ampli (chitarra/basso)
+Preset per DI con uno o più ampli, veri, profili NAM o IR:
+- Reference = DI, riconosciuta dal nome (DI, Direct, D.I., Dry);
+- all-pass attivo fino a 4 sezioni;
+- picco scelto per miglior correlazione.
+
+Con **"Ottimizza la somma dei soli ampli"** il Reference diventa l'ampli più forte: gli altri si
+allineano a lui, e anche la DI viene allineata. Usalo quando la DI non va nel mix.
+
+L'all-pass ha un **limite di smearing**: il ritardo di gruppo sopra 200 Hz non può superare
+1,5 ms (regolabile in Avanzate), così l'attacco non si "spalma".
+
+Profili NAM + IR: ritardo e polarità stanno dentro le IR e sono sempre uguali. Con la stessa
+combinazione di IR lo spostamento trovato vale per tutte le canzoni. Conviene allineare una volta
+le IR stesse e riusarle già allineate.
+
 ### Clipping
 Spostare o invertire non cambia il livello, ma lo spostamento frazionario può far superare di
 pochissimo 0 dBFS a un picco già al limite.
@@ -226,6 +282,12 @@ nulla viene inviato in rete.
   - **Escludi**: la traccia resta caricata ma non viene esportata né analizzata.
 
 ### 2 · Impostazioni
+Per prima cosa scegli **cosa stai allineando**:
+- **Tracce libere**: scegli tu il Reference;
+- **Batteria intera (Kit mode)**: gruppi e Reference automatici; scegli l'ancoraggio e se
+  spostare gli ambienti;
+- **Layering DI + ampli**: preset per chitarra/basso.
+
 Le impostazioni principali:
 - il **profilo** (Batteria o Chitarra/Basso);
 - la **lag window** (di solito non toccarla);
@@ -237,6 +299,7 @@ In **Avanzate**:
 - polarità automatica sì/no;
 - soglia del gate anti-bleed;
 - range dell'all-pass;
+- numero di sezioni all-pass (1–4) e limite di smearing;
 - analisi dell'intero file;
 - forzare le stime poco affidabili.
 
@@ -439,6 +502,12 @@ phase-align CARTELLA -r Snare_Top -m drums --stereo-link -x Click
 phase-align CARTELLA -r Guitar_DI -m guitar-bass --spectral-phase
 phase-align CARTELLA -r Snare_Top --pick Room_L=2 --lag Kick_Out=1.2ms
 phase-align CARTELLA -r Snare_Top --share-report
+phase-align CARTELLA --kit                                  # batteria intera
+phase-align CARTELLA --kit --show-groups                    # solo i gruppi riconosciuti
+phase-align CARTELLA --kit --anchor kick+snare --group "Track 09=Ambienti"
+phase-align CARTELLA --kit --keep-ambience
+phase-align CARTELLA --preset layering                      # DI + ampli
+phase-align CARTELLA --preset layering --amps-only
 ```
 L'output va in `CARTELLA/aligned_output/`. Tutte le opzioni sono nel `README.md`.
 

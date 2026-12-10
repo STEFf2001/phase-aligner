@@ -78,6 +78,20 @@ python phase_aligner_app.py          # apre la GUI nel browser (solo locale, 127
   Desktop e menu Start); `windows\Disinstalla Phase Aligner.bat`; app autonoma con `windows\build_standalone.bat`
 - guida completa per l'utente: `GUIDA.md` (anche dal pulsante "Guida" nell'app)
 
+## Batteria intera e layering (Milestone 5)
+```bash
+python align_cli.py CARTELLA --kit [--anchor snare|kick|kick+snare] [--keep-ambience] \
+       [--group "Track 09=Ambienti"] [--no-link] [--show-groups]
+python align_cli.py CARTELLA --preset layering [--amps-only] [--spectral-max-sections 4] [--max-smear-ms 1.5]
+```
+- `kit.py`: gruppi da nome/audio/utente → allineamento interno a ogni gruppo (finestre sugli attacchi
+  dello strumento, picco a miglior correlazione) → ambienti all'ancoraggio (o fermi) → collegamento in
+  blocco dei gruppi a ciascun overhead (colpi propri: rientro e code scartati) → protezione sulle basse
+  valutata sul risultato finale (contributo di ogni passo, 63/125/250 Hz) → criterio di successo.
+- `presets.py`: Layering DI + ampli (Reference = DI, all-pass fino a 4 sezioni, miglior correlazione).
+- `spectral.py`: limite di smearing (ritardo di gruppo massimo sopra 200 Hz, default 1.5 ms).
+- `make_test_session.py` crea anche una sessione `kit/` (10 mic) con ritardi noti.
+
 ## Test
 ```bash
 python make_test_session.py ./test_sessions
