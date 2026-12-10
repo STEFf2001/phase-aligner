@@ -1,6 +1,7 @@
 # Build delle app autonome per Mac e Windows, test su macchine vere e pubblicazione della Release.
 # - push su main (o avvio manuale da Actions -> Run workflow): costruisce e prova; se la versione
 #   in version.py non ha ancora una Release (tag v<versione>), la crea e allega i file da sola;
+#   un commit che cambia solo file .md (o vuoto) non avvia la build: per rilanciarla usa Run workflow;
 # - Release pubblicata a mano dalla pagina GitHub: costruisce, prova e allega i file a quella Release.
 name: Build e Release
 
