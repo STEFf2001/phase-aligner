@@ -41,8 +41,11 @@ def band_correlations(ref: np.ndarray, tgt: np.ndarray, sample_rate: int) -> dic
 def octave_energy_db(x: np.ndarray, sample_rate: int) -> dict[str, float]:
     """Energia (dB, relativa) per banda d'ottava di un segnale mono o multicanale."""
     x = al.to_mono(x)
-    spec = np.abs(sfft.rfft(x)) ** 2
-    freqs = np.fft.rfftfreq(x.shape[0], 1.0 / sample_rate)
+    # lunghezza FFT "veloce" (zero-padding): l'energia per banda resta la stessa a meno di
+    # un fattore comune, che si annulla nei guadagni dopo - prima
+    nfft = sfft.next_fast_len(x.shape[0], real=True)
+    spec = np.abs(sfft.rfft(x, n=nfft)) ** 2 * (x.shape[0] / nfft)
+    freqs = np.fft.rfftfreq(nfft, 1.0 / sample_rate)
     out = {}
     for fc in OCTAVES:
         lo, hi = fc / np.sqrt(2), fc * np.sqrt(2)

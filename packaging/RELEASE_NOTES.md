@@ -28,6 +28,26 @@ Per sapere che Mac hai: menu  → Informazioni su questo Mac → "Chip" (Apple) 
    **Phase Aligner** nel menu Start e, se l'hai scelto, sul Desktop.
 3. Per disinstallarlo: Impostazioni → App → Phase Aligner → Disinstalla.
 
+## Novità della 0.8.1
+Provata su sei sessioni di batteria multitraccia della libreria Cambridge (da 6 a 14 tracce:
+kick in/out/sub/sample, rullante sopra/sotto/sample, fino a 5 tom, hi-hat, ride, china,
+overhead stereo, room stereo e mono) oltre alla sessione della 0.8.0. Tutte e sette ora
+superano il criterio di successo; con la 0.8.0 due perdevano fino a 4 dB nelle basse.
+- **Il nome del file vale più dell'audio** quando è chiaro (Kick, SnareUp, Tom 2, HiHat,
+  Overheads…). Prima un tom o un hi-hat con molto rientro veniva preso per un overhead.
+- **Riconoscimento dall'audio più onesto** con i nomi anonimi: quando le prove non bastano la
+  traccia viene segnalata da confermare, invece di essere proposta come sicura.
+- **Sample** (`KickSample`, `SnareSample`, `Trigger`): nel gruppo del loro strumento, mai
+  Reference.
+- **Ogni traccia di un gruppo è un passo a sé**: se il sample del kick fa perdere le basse
+  viene annullato solo lui.
+- Allineamento dentro i gruppi: niente più spostamenti di parecchi ms che non migliorano
+  davvero la correlazione (un rullante che risuona ha più picchi quasi uguali).
+- **Colpi propri più precisi**: il rientro di un tamburo vicino (tom 1 nel tom 2, rullante nei
+  tom) viene riconosciuto anche quando le tracce sono molto compresse.
+- Room e piatti si spostano solo con un accordo netto (75% dei colpi).
+- Analisi delle sessioni lunghe circa due volte più veloce.
+
 ## Novità della 0.8.0
 Provata su una sessione di batteria vera (kick, rullante sopra/sotto, due tom, coppia di
 overhead, room, con editing statico).

@@ -122,3 +122,48 @@ def test_kit_flips_only_the_reversed_overhead(tmp_path):
     assert left.applied_lag == right.applied_lag
     assert any("OH R.wav" in w and "polarita'" in w for w in s.warnings)
     assert s.kit.success_low
+
+
+# --------------------------------------------------------------------------- #
+# Regole provate sulle sessioni reali (0.8.1)
+# --------------------------------------------------------------------------- #
+def test_clear_name_beats_audio():
+    """Un close mic con molto rientro sembra un ambiente: con un nome chiaro vince il nome
+    (niente conferma), e il dettaglio dice cosa pensava l'audio."""
+    import classify
+    import kit
+    name = kit.classify_by_name("07_Tom2")
+    audio = classify.AudioGuess("ambience", "Ambienti", "oh", 0.8, "sente forte anche il rullante")
+    i = kit.combine("07_Tom2", name, audio)
+    assert i.category == "tom" and i.group == "Tom 2" and not i.needs_confirm
+    assert "Ambienti" in i.detail
+
+
+def test_impossible_name_is_questioned():
+    import classify
+    import kit
+    name = kit.classify_by_name("Kick 2")
+    audio = classify.AudioGuess("cymbal", "Kick 2", "main", 0.85, "solo alte")
+    i = kit.combine("Kick 2", name, audio)
+    assert i.category == "cymbal" and i.needs_confirm
+
+
+def test_sample_tracks_are_never_reference():
+    import kit
+    for stem, cat in (("03_KickSample", "kick"), ("08_SnareSample", "snare"), ("Snare Trig", "snare")):
+        info = kit.classify_by_name(stem)
+        assert info.category == cat and info.role == "sample", stem
+    infos = [kit.KitTrackInfo("08_SnareSample.wav", "snare", "Rullante", "sample"),
+             kit.KitTrackInfo("06_SnareUp.wav", "snare", "Rullante", "top")]
+    assert kit._pick_reference("snare", infos) == "06_SnareUp.wav"
+
+
+def test_two_groups_split():
+    import kit
+    rng = np.random.default_rng(0)
+    bleed = rng.normal(-19, 1.5, 60)        # rullante che rientra nel microfono del tom
+    own = rng.normal(3, 1.5, 25)            # colpi del tom
+    t = kit._two_groups(np.concatenate([bleed, own]))
+    assert t is not None and -15 < t < 0
+    # un gruppo solo, largo: niente soglia
+    assert kit._two_groups(rng.normal(-9, 3.0, 120)) is None

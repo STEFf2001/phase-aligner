@@ -43,6 +43,9 @@ MAX_HITS = 24              # colpi su cui si misura lo spettro
 CONFIRM_BELOW = 0.75       # sotto questa fiducia la traccia va confermata
 AMB_HEAR_DB = -10.0        # un ambiente sente gli altri strumenti a meno di 10 dB dal proprio livello
 CLOSE_BLEED_DB = -12.0     # ... mentre i loro close mic sentono l'ambiente molto piu' sotto
+ROOM_LATE_MS = 5.0         # room: i colpi degli altri arrivano almeno 5 ms dopo
+AMB_LATE_MS = 2.0          # un ambiente arriva almeno 2 ms dopo i close mic (prova fisica)
+SECOND_MIC_CONF = 0.7      # secondo microfono di uno stesso tamburo, riconosciuto solo dall'audio
 HITS_RATIO = 1.5           # il kick (o il rullante) suona almeno 1.5 volte piu' spesso dei tom
 
 BANDS = {"low": (20, 100), "lowmid": (100, 300), "mid": (300, 2000),
@@ -282,23 +285,78 @@ def classify_session(tracks: list[AudioTrack]) -> dict[str, AudioGuess]:
         return float(np.median(vals)) - fb.strong_db if vals else -120.0
     bl = {(a, b): bleed(a, b) for a in live for b in live if a != b}
 
+    # strumenti: tracce con gli stessi colpi forti negli stessi istanti (Kick In e Out,
+    # rullante sopra e sotto...). Sentire forte due microfoni dello stesso tamburo vuol
+    # dire sentire UNO strumento
+    def twins(a: str, b: str) -> bool:
+        return same[(a, b)] >= 0.6
+
+    def instruments(heard: list[str]) -> int:
+        """Quanti strumenti diversi (senza unire a catena: in una sessione gia' allineata
+        quasi tutto ha "gli stessi colpi" di qualcos'altro)."""
+        picked: list[str] = []
+        for a in heard:
+            if not any(twins(a, p) for p in picked):
+                picked.append(a)
+        return len(picked)
+
+    def arrival_ms(a: str, others: list[str]) -> float:
+        """Di quanto arrivano i colpi forti degli altri in `a` (mediana, ms)."""
+        ds = []
+        for b in others:
+            i = np.searchsorted(strong[a], strong[b] + al.ms_to_samples(-3.0, sr))
+            i = np.minimum(i, strong[a].size - 1)
+            d = (strong[a][i] - strong[b]) / sr * 1e3
+            ds.extend(d[(d > -3) & (d < 45)].tolist())
+        return float(np.median(ds)) if ds else 0.0
+
     # 1. ambienti: sentono gli altri strumenti quasi forti come il proprio (un close mic li
     #    sente 15-25 dB sotto), mentre quegli strumenti non sentono loro
+    #    Prova fisica in piu': un ambiente sente i colpi DOPO i close mic (>= 2 ms). Senza
+    #    questa prova (tracce gia' allineate da chi le ha registrate, o un tom con molto
+    #    rientro) la proposta va confermata
+    def hears_of(b: str, skip: set) -> list[str]:
+        h = [a for a in live if a != b and a not in skip
+             and bl[(a, b)] >= AMB_HEAR_DB and bl[(b, a)] <= CLOSE_BLEED_DB]
+        return sorted(h, key=lambda a: -bl[(a, b)])
+
+    # primo passaggio: chi sembra un ambiente non conta come "strumento" sentito dagli altri
+    maybe = {b for b in live if feats[b].stereo or instruments(hears_of(b, set())) >= 2}
     amb = set()
     for b in live:
         f = feats[b]
-        hears = [a for a in live if a != b and bl[(a, b)] >= AMB_HEAR_DB and bl[(b, a)] <= CLOSE_BLEED_DB]
+        hears = hears_of(b, maybe - {b})
+        n_inst = instruments(hears)
         who = ", ".join(tmap[a].stem for a in hears)
-        if f.stereo:
+        twin = [a for a in live if a != b and twins(a, b) and not feats[a].stereo]
+        late = arrival_ms(b, hears) if hears else 0.0
+        if f.stereo and (n_inst >= 2 or not twin):
             amb.add(b)
-            out[b] = AudioGuess("ambience", "Ambienti", "oh", 0.9,
-                                f"file stereo; sente {who or 'gli altri'}; {f.describe()}")
-        elif len(hears) >= 2 and not _is_cymbal(f):
+            sure = late >= AMB_LATE_MS
+            out[b] = AudioGuess("ambience", "Ambienti", "oh", 0.9 if sure else 0.7,
+                                f"file stereo; sente {who or 'gli altri'}; {f.describe()}",
+                                "" if sure else "file stereo, ma non arriva dopo i close mic: "
+                                "potrebbe essere un close mic stereo")
+        elif n_inst >= 2 and not _is_cymbal(f):
             # (il microfono dell'hi-hat sente forte il rullante, ma e' un close mic)
             amb.add(b)
-            conf = min(0.92, 0.6 + 0.1 * len(hears))
+            # un ambiente ha uno spettro largo: quasi solo basse e' un close mic (sub kick)
+            sure = late >= AMB_LATE_MS and f.bands.get("low", 0.0) < 0.5
+            conf = min(0.92, 0.6 + 0.1 * n_inst) if sure else 0.65
             out[b] = AudioGuess("ambience", "Ambienti", "", conf,
-                                f"sente forte anche {who}; {f.describe()}")
+                                f"sente forte anche {who}; {f.describe()}",
+                                "" if sure else "sente forte gli altri strumenti, ma non arriva dopo "
+                                "i close mic: potrebbe essere un close mic con molto rientro")
+    # room lontana: sente i colpi di almeno due strumenti molto dopo i loro close mic
+    for b in live:
+        if b in amb or _is_cymbal(feats[b]):
+            continue
+        heard = [a for a in live if a != b and a not in maybe and cov[(b, a)] >= 0.5]
+        if instruments(heard) >= 2 and arrival_ms(b, heard) >= ROOM_LATE_MS:
+            amb.add(b)
+            out[b] = AudioGuess("ambience", "Ambienti", "room", 0.8,
+                                f"sente {', '.join(tmap[a].stem for a in heard)} molto dopo i loro "
+                                f"microfoni; {feats[b].describe()}")
     close = [n for n in live if n not in amb]
 
     # 2. microfoni dello stesso strumento
@@ -352,6 +410,16 @@ def classify_session(tracks: list[AudioTrack]) -> dict[str, AudioGuess]:
                                 f"; stessi colpi di {', '.join(tmap[o].stem for o in members if o != m)}"))
         if len(members) > 1:
             _roles(c, members, feats, tmap, sr, out)
+            # un secondo microfono con gli stessi colpi puo' anche essere il rientro forte
+            # in un altro close mic (l'hi-hat sente il rullante quasi come il suo
+            # microfono sotto): dall'audio non basta, va confermato
+            lead_m = lead[k]
+            for m in members:
+                if m != lead_m and out[m].confidence > SECOND_MIC_CONF:
+                    out[m].confidence = SECOND_MIC_CONF
+                    if not out[m].reason:
+                        out[m].reason = (f"stessi colpi di {tmap[lead_m].stem}: secondo microfono "
+                                         "dello stesso tamburo o rientro in un altro microfono?")
         if c == "tom":
             toms.append(members)
     # tom numerati dal piu' acuto al piu' grave

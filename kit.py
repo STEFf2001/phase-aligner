@@ -61,6 +61,9 @@ CHOICE_ROLE = {"Kick In": ("Kick", "in"), "Kick Out": ("Kick", "out"), "Kick Sub
                "Rullante sopra": ("Rullante", "top"), "Rullante sotto": ("Rullante", "bottom")}
 GUARD_OCTAVES = ("63", "125", "250")            # protezione sulle basse (60-250 Hz)
 SUCCESS_OCTAVES = ("31.5", "63", "125", "250")  # criterio di successo: ottave sotto 500 Hz
+CYMBAL_MIN_AGREE = 0.75    # piatti: idem per collegarli agli overhead
+ROOM_MIN_AGREE = 0.75      # room: quota minima di colpi d'accordo per spostarla
+INTERNAL_MIN_GAIN = 0.03   # passo 2: guadagno minimo di correlazione per spostare una traccia
 SUCCESS_TOL_DB = 0.25   # perdita tollerata per "nessuna perdita": sotto la soglia di udibilita'
                         # e dentro la variabilita' della misura per ottava
 
@@ -192,11 +195,12 @@ _CYM = {"hh", "hat", "hats", "hihat", "charleston", "ride", "crash", "china", "s
         "cym", "cymbal", "cymbals", "stack", "bell", "hhat"}
 _BOTTOM = {"bottom", "bot", "btm", "under", "down", "bt", "dn", "low"}
 _TOP = {"top", "up", "tp"}
+_SAMPLE = {"sample", "samples", "smp", "samp", "trig", "trigger", "trigg", "replace"}
 
 
 _ROLE_WORDS = {"in", "out", "inside", "outside", "front", "reso", "sub", "top", "up", "bottom", "bot",
                "btm", "down", "dn", "under", "main", "mono", "stereo", "l", "r", "left", "right",
-               "close", "far", "hi", "lo", "high", "low", "drums", "drum", "kit"}
+               "close", "far", "hi", "lo", "high", "low", "drums", "drum", "kit"} | _SAMPLE
 
 
 def _vocab() -> set[str]:
@@ -254,7 +258,9 @@ def classify_by_name(stem: str) -> KitTrackInfo | None:
                                                                         "overheads", "ovh"}
                             or any(t.startswith("overhead") for t in toks) else "room")
     if st & _KICK or ("sub" in st and not st & _SNARE):
-        if st & {"sub", "subkick"}:
+        if st & _SAMPLE:
+            role = "sample"
+        elif st & {"sub", "subkick"}:
             role = "sub"
         elif st & {"in", "inside", "beater", "int"}:
             role = "in"
@@ -264,7 +270,8 @@ def classify_by_name(stem: str) -> KitTrackInfo | None:
             role = "main"
         return KitTrackInfo(stem, "kick", "Kick", role)
     if st & _SNARE:
-        role = "bottom" if st & _BOTTOM else ("top" if st & _TOP else "main")
+        role = ("sample" if st & _SAMPLE else "bottom" if st & _BOTTOM
+                else ("top" if st & _TOP else "main"))
         return KitTrackInfo(stem, "snare", "Rullante", role)
     if st & _TOM:
         floor = bool(st & _FLOOR)
@@ -301,8 +308,23 @@ def _hint(category: str, group: str) -> str:
     return group if category in ("tom", "cymbal") else CATEGORY_LABEL.get(category, group)
 
 
+def _impossible(name_cat: str, audio: classify.AudioGuess) -> bool:
+    """Il nome e l'audio sono in conflitto in modo fisicamente netto (uno spettro da piatto
+    su una traccia chiamata cassa/rullante/tom, o il contrario): solo allora l'audio puo'
+    smentire un nome chiaro."""
+    drums = ("kick", "snare", "tom")
+    if audio.confidence < classify.CONFIRM_BELOW:
+        return False
+    return ((name_cat in drums and audio.category == "cymbal")
+            or (name_cat == "cymbal" and audio.category == "kick"))
+
+
 def combine(stem: str, name: KitTrackInfo | None, audio: classify.AudioGuess | None) -> KitTrackInfo:
-    """Proposta finale: l'audio decide, il nome conferma o mette in dubbio."""
+    """Proposta finale. Un nome chiaro (Kick, SnareUp, Tom 2, OH, Room, HiHat...) decide:
+    il fonico sa cosa ha registrato, mentre dall'audio un close mic con molto rientro puo'
+    sembrare un ambiente. L'audio decide sui nomi anonimi (Audio 01, Track 09), conferma il
+    nome, sceglie i ruoli (sopra/sotto, dentro/fuori) e smentisce il nome solo se il
+    conflitto e' netto (vedi _impossible)."""
     nh = _hint(name.category, name.group) if name else ""
     ah = _hint(audio.category, audio.label) if audio and audio.category != "other" else ""
     if audio is None or audio.category == "other":
@@ -311,8 +333,7 @@ def combine(stem: str, name: KitTrackInfo | None, audio: classify.AudioGuess | N
                                 audio.detail if audio else "", "", "", True,
                                 "l'audio non basta a riconoscerla")
         why = (audio.detail + "; " if audio else "") + "riconosciuta solo dal nome"
-        return KitTrackInfo(stem, name.category, name.group, name.role, "nome", 0.6, why, nh, "", True,
-                            "l'audio non basta a confermare il nome")
+        return KitTrackInfo(stem, name.category, name.group, name.role, "nome", 0.8, why, nh, "", False, "")
     if name is None:
         unsure = audio.confidence < classify.CONFIRM_BELOW
         return KitTrackInfo(stem, audio.category, audio.label, audio.role or "main", "audio",
@@ -328,10 +349,11 @@ def combine(stem: str, name: KitTrackInfo | None, audio: classify.AudioGuess | N
                             nh, ah, unsure, "proposta incerta" if unsure else "")
     why = f"il nome fa pensare a {nh}, l'audio a {ah}; {audio.detail}"
     reason = f"il nome dice {nh}, l'audio {ah}"
-    if audio.confidence >= 0.6:
+    if _impossible(name.category, audio):
         return KitTrackInfo(stem, audio.category, audio.label, audio.role or "main", "audio",
                             0.5, why, nh, ah, True, reason)
-    return KitTrackInfo(stem, name.category, name.group, name.role, "nome", 0.5, why, nh, ah, True, reason)
+    return KitTrackInfo(stem, name.category, name.group, name.role, "nome", 0.85,
+                        f"dal nome (l'audio farebbe pensare a {ah}); {audio.detail}", nh, ah, False, "")
 
 
 def describe_source(info: KitTrackInfo) -> str:
@@ -413,6 +435,7 @@ class _KitState:
         # ultime 2 versioni per traccia: _protect toglie e rimette un passo,
         # alternando sempre fra due stati (evita di ricalcolare lo shift FFT)
         self._cache: dict[str, list[tuple[tuple, np.ndarray]]] = {}
+        self._mono: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
         self.sr = tracks[0].sample_rate
 
     @staticmethod
@@ -440,10 +463,24 @@ class _KitState:
         return y
 
     def mono(self, name: str) -> np.ndarray:
-        return al.to_mono(self.render(name))
+        y = self.render(name)
+        if y.ndim == 1 or y.shape[1] == 1:
+            return y.reshape(-1)
+        entries = self._mono.setdefault(name, [])
+        for yy, mm in entries:
+            if yy is y:
+                return mm
+        m = al.to_mono(y)
+        entries.insert(0, (y, m))
+        del entries[2:]          # come la cache delle tracce: le due versioni piu' recenti
+        return m
 
     def kit_sum(self) -> np.ndarray:
-        return np.sum([self.mono(n) for n in self.used], axis=0)
+        acc = None
+        for n in self.used:
+            m = self.mono(n)
+            acc = m.copy() if acc is None else acc.__iadd__(m)
+        return acc
 
     def snapshot(self) -> dict[str, _Op]:
         return {n: _Op(o.lag, o.inverted, list(o.sections)) for n, o in self.ops.items()}
@@ -572,6 +609,7 @@ def _band(x: np.ndarray, sr: int, band: tuple[float | None, float | None] | None
 
 
 RING_MS = 250.0              # attacchi piu' deboli entro questo tempo da uno piu' forte = coda dello stesso colpo
+SPLIT_DB = 8.0              # colpi propri / rientro: distanza minima fra i due gruppi di differenze di livello
 OWN_HIT_MARGIN_DB = 3.0      # un attacco e' "proprio" se non e' piu' debole (in relativo) di quello di un altro close mic
 
 
@@ -645,10 +683,32 @@ def _own_filter(ons: list[int], x: np.ndarray, name: str, others: list[str],
                 keep[i] = False
                 break
     w_lo, w_hi = int(-0.006 * sr), int(0.002 * sr)
+    env_x = _env(x, sr)
+    ons_a = np.asarray(ons)
     for o_name in others:
         y = tmap[o_name].mono
-        o_ons = np.array(detect_onsets(y, sr, profile))
+        o_ons = np.array(_onsets_cached(o_name, y, sr, profile))
         if o_ons.size == 0:
+            continue
+        # differenza di livello fra le due tracce nello stesso istante: e' indipendente
+        # dal guadagno e dalla compressione di ciascuna, e sugli eventi delle due tracce
+        # forma due gruppi (colpi di questa traccia / colpi dell'altra). Se i gruppi sono
+        # ben separati, un attacco nel gruppo dell'altra traccia e' rientro
+        env_y = _env(y, sr)
+        # dove una delle due tracce e' in silenzio (editing, file piu' corto) il confronto
+        # non ha senso: quegli istanti restano fuori
+        fl_x, fl_y = _floor(env_x), _floor(env_y)
+        lx, ly = _level_at(env_x, ons_a), _level_at(env_y, ons_a)
+        ok_x = (lx > fl_x) & (ly > fl_y)
+        d_x = lx - ly
+        lxo, lyo = _level_at(env_x, o_ons), _level_at(env_y, o_ons)
+        ok_o = (lxo > fl_x) & (lyo > fl_y)
+        d_o = (lxo - lyo)[ok_o]
+        split = _two_groups(np.concatenate([d_x[ok_x], d_o]))
+        # i gruppi hanno senso solo se gli attacchi dell'altra traccia stanno quasi tutti
+        # nel gruppo "suo" (livello relativo basso in questa traccia)
+        if split is not None and d_o.size and float((d_o < split).mean()) >= 0.7:
+            keep &= ~ok_x | (d_x >= split)
             continue
         o_lv, o_mx = _onset_levels(y, sr, list(o_ons))
         o_rel = o_lv - o_mx
@@ -657,6 +717,77 @@ def _own_filter(ons: list[int], x: np.ndarray, name: str, others: list[str],
             if near.any() and o_rel[near].max() > rel[i] + OWN_HIT_MARGIN_DB:
                 keep[i] = False
     return [o for o, k in zip(ons, keep) if k]
+
+
+_ENV_CACHE: dict[int, tuple[np.ndarray, np.ndarray, int]] = {}
+_ONS_CACHE: dict[tuple, tuple[np.ndarray, list[int]]] = {}
+
+
+def _env(x: np.ndarray, sr: int) -> tuple[np.ndarray, int]:
+    hit = _ENV_CACHE.get(id(x))
+    if hit is not None and hit[0] is x:
+        return hit[1], hit[2]
+    lev, hop = envelope_db(x, sr, 1.0, 2.0)
+    if len(_ENV_CACHE) > 64:
+        _ENV_CACHE.clear()
+    _ENV_CACHE[id(x)] = (x, lev, hop)
+    return lev, hop
+
+
+def _onsets_cached(name: str, y: np.ndarray, sr: int, profile) -> list[int]:
+    k = (name, id(y), id(profile))
+    hit = _ONS_CACHE.get(k)
+    if hit is not None and hit[0] is y:
+        return hit[1]
+    ons = detect_onsets(y, sr, profile)
+    if len(_ONS_CACHE) > 64:
+        _ONS_CACHE.clear()
+    _ONS_CACHE[k] = (y, ons)
+    return ons
+
+
+def _floor(env: tuple[np.ndarray, int]) -> float:
+    """Sotto questo livello la traccia e' in silenzio (70 dB sotto i suoi picchi)."""
+    lev = env[0]
+    return float(np.percentile(lev, 99.5)) - 70.0 if lev.size else -np.inf
+
+
+def _level_at(env: tuple[np.ndarray, int], at: np.ndarray) -> np.ndarray:
+    """Livello (dB) intorno a ogni istante: massimo da -6 a +10 ms (copre lo scarto fra
+    i microfoni)."""
+    lev, hop = env
+    if at.size == 0:
+        return np.zeros(0)
+    i = np.clip(at // hop, 0, lev.size - 1)
+    idx = np.clip(i[:, None] + np.arange(-6, 11)[None, :], 0, lev.size - 1)
+    return lev[idx].max(axis=1)
+
+
+def _two_groups(d: np.ndarray) -> float | None:
+    """Soglia fra due gruppi di valori (k-means a 1 dimensione), solo se i centri distano
+    almeno SPLIT_DB e il gruppo piccolo non e' una manciata di valori sparsi."""
+    d = d[np.isfinite(d)]
+    if d.size < 8:
+        return None
+    lo, hi = np.percentile(d, 10), np.percentile(d, 90)
+    for _ in range(30):
+        t = 0.5 * (lo + hi)
+        a, b = d[d < t], d[d >= t]
+        if a.size == 0 or b.size == 0:
+            return None
+        nlo, nhi = float(a.mean()), float(b.mean())
+        if abs(nlo - lo) < 1e-3 and abs(nhi - hi) < 1e-3:
+            break
+        lo, hi = nlo, nhi
+    t = 0.5 * (lo + hi)
+    a, b = d[d < t], d[d >= t]
+    if hi - lo < SPLIT_DB or min(a.size, b.size) < 3:
+        return None
+    # due gruppi veri, non un gruppo solo tagliato a meta': distanza fra i centri ampia
+    # rispetto alla dispersione dentro i gruppi
+    if (hi - lo) / np.sqrt(a.var() + b.var() + 1e-9) < 2.5:
+        return None
+    return float(t)
 
 
 # --------------------------------------------------------------------------- #
@@ -801,16 +932,33 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
                 and not (confirmed and "picchi periodici" in w))
             secs = list(d.spectral_result.sections) if d.spectral_result is not None \
                 and d.spectral_result.applied else []
+            lag_d, inv_d = d.applied_lag, d.inverted
+            # uno spostamento deve servire: con un tamburo che risuona la correlazione e'
+            # periodica e un picco lontano puo' superare di un soffio quello vicino a zero.
+            # Se il guadagno sulla sola polarita' e' minimo (e i colpi non lo confermano)
+            # si tiene la traccia dov'e' (al piu' girata)
+            mem = next((m for m in d.members if m.chosen is not None), d.members[0] if d.members else None)
+            if mem is not None and lag_d != 0.0 and not confirmed:
+                before = mem.result.corr_before
+                after = mem.chosen.corr_if_applied if mem.chosen else mem.result.corr_after
+                if after - abs(before) < INTERNAL_MIN_GAIN:
+                    inv_d = bool(inv_d and before < 0)
+                    per_track_warn[d.name].append(
+                        f"spostamento di {al.samples_to_ms(-lag_d, sr):+.3f} ms non applicato: migliora la "
+                        f"correlazione solo da {abs(before):.3f} a {after:.3f}"
+                        + (" (solo polarita' girata)" if inv_d else ""))
+                    lag_d, secs = 0.0, []
             if secs:
                 spectral_of[d.name] = d.spectral_result
-            if d.applied_lag != 0.0 or d.inverted or secs:
-                deltas[d.name] = _Delta(d.applied_lag, d.inverted, secs)
-        if deltas:
-            desc = ", ".join(f"{x} {al.samples_to_ms(-v.lag, sr):+.3f} ms{' 180°' if v.inverted else ''}"
-                             for x, v in deltas.items())
-            run(_Step(f"{g.label}: allineamento interno", deltas,
-                      f"Reference {g.reference}; {desc}"))
-        else:
+            if lag_d != 0.0 or inv_d or secs:
+                deltas[d.name] = _Delta(lag_d, inv_d, secs)
+        # un passo per traccia: la protezione sulle basse puo' annullarne una sola
+        # (per esempio un sample di cassa) senza perdere le altre
+        for x, v in deltas.items():
+            run(_Step(f"{g.label}: allineamento interno {x}", {x: v},
+                      f"Reference {g.reference}; {x} {al.samples_to_ms(-v.lag, sr):+.3f} ms"
+                      + (" 180°" if v.inverted else "")))
+        if not deltas:
             skipped.append(KitStep(f"{g.label}: allineamento interno", False,
                                    f"Reference {g.reference}; niente da correggere"))
 
@@ -851,7 +999,10 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
         def summary(results):
             good = []
             for ag, ests in results:
-                rel = [e for es in ests.values() for e in es if e.reliable]
+                # una room (lontana, riflessioni diverse a ogni colpo) si sposta solo con un
+                # accordo netto: spostata male si sente piu' che lasciata ferma
+                rel = [e for x, es in ests.items() for e in es
+                       if e.reliable and (infos[x].role != "room" or e.agree >= ROOM_MIN_AGREE)]
                 if rel:
                     good.append((ag, ests, rel))
             return good
@@ -956,7 +1107,10 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
                 skipped.append(KitStep(title, False, g.link_reason))
                 continue
             ests = [best_estimate(tgt_sig, ch, hs, sr, link_rng) for ch in ref_chs]
-            rel = [e for e in ests if e.reliable]
+            # piatti: il suono e' diffuso e la misura segue soprattutto il rullante che
+            # rientra nel loro microfono: si spostano solo con un accordo netto
+            need = CYMBAL_MIN_AGREE if g.category == "cymbal" else 0.0
+            rel = [e for e in ests if e.reliable and e.agree >= need]
             show = max(rel or ests, key=lambda e: e.agreeing)
             res_show = hits.as_alignment_result(_flip(show), ref_sig, tgt_sig, _lag_window(LINK_LAG_MS, sr))
             g.link_result = res_show

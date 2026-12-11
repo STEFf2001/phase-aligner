@@ -183,10 +183,15 @@ solito è giusto (è ciò che migliora la somma), ma controlla a orecchio.
 Con una sola Reference per tutta la batteria il risultato non è buono: il kick verrebbe allineato
 sul rientro del rullante, i tom sul rullante e così via. Il **Kit mode** lavora come un fonico:
 
-1. **Riconosce cosa c'è in ogni traccia ascoltando l'audio**: il nome del file è solo un indizio.
-   Guarda tutta la sessione insieme:
-   - un file stereo, o una traccia che "sente" i colpi di tutti gli strumenti → *Ambienti*
-     (overhead se arriva pochi ms dopo i close mic, room se arriva più tardi);
+1. **Riconosce cosa c'è in ogni traccia.** Se il nome del file lo dice chiaramente (Kick In,
+   SnareUp, Tom 2, OH, Room, HiHat, China, KickSample…) **vale il nome**: chi ha registrato sa
+   cosa ha registrato, mentre dall'audio un tom con molto rientro può sembrare un overhead.
+   L'audio decide da solo solo con nomi anonimi (`Audio 01`, `Track 09`). In ogni caso sceglie
+   i ruoli (sopra/sotto, dentro/fuori), e smentisce il nome solo se il conflitto è netto
+   (uno spettro da piatto in una traccia chiamata Kick). Dall'audio guarda tutta la sessione
+   insieme:
+   - una traccia che "sente" forte almeno due strumenti e li sente **dopo** i loro close mic
+     → *Ambienti* (overhead se arriva pochi ms dopo, room se arriva più tardi);
    - due tracce con gli stessi colpi negli stessi istanti → due microfoni dello stesso
      strumento (Kick In/Out, Snare Top/Bottom); quello con polarità opposta e più cordiera è
      il microfono sotto;
@@ -194,8 +199,10 @@ sul rientro del rullante, i tom sul rullante e così via. Il **Kit mode** lavora
      *Rullante*; nota che risuona a lungo e pochi colpi → *Tom* (numerati dal più acuto al
      più grave); solo alte → piatti.
 
-   Se il nome concorda (Kick In, SnareUp, Tom 2, OH, Room, HiHat, China…) la fiducia sale e il
-   nome dà l'etichetta (Floor, China, Top/Bottom…).
+   Quando l'audio da solo non basta, la proposta viene segnalata da confermare invece di
+   passare per sicura. Succede per esempio con un file stereo che non arriva dopo i close
+   mic, o con un secondo microfono che potrebbe essere il rientro in un altro. Le tracce
+   `…Sample`/`…Trigger` stanno nel gruppo del loro strumento ma non ne sono mai il Reference.
 
    **L'app propone, tu confermi.** Nella colonna **Gruppo** vedi la proposta, da dove viene e
    quanto è sicura. Le tracce incerte sono **evidenziate in giallo** con il motivo (per esempio
@@ -235,7 +242,13 @@ sul rientro del rullante, i tom sul rullante e così via. Il **Kit mode** lavora
    overhead dopo lo spostamento resta fermo.
 5. **Protezioni**:
    - le tracce con stima poco affidabile (pochi colpi d'accordo) restano ferme, e il report
-     dice quanti colpi erano d'accordo;
+     dice quanti colpi erano d'accordo. Room e piatti si spostano solo se è d'accordo
+     almeno il 75% dei colpi;
+   - dentro un gruppo (Kick In/Out, rullante sopra/sotto) una traccia si sposta solo se la
+     correlazione migliora davvero (almeno +0,03). Con un tamburo che risuona ci sono più
+     picchi quasi uguali, e uno lontano può vincere per un soffio;
+   - ogni traccia di un gruppo è un passo a sé: se il sample del kick fa perdere le basse
+     viene annullato solo lui, e Kick Out e Sub restano allineati;
    - ogni passo viene giudicato sul risultato finale. Se fa perdere più di 0,5 dB alla somma
      del kit a 63/125/250 Hz viene annullato e segnalato.
 
