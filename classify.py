@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 import aligner as al
+import audio_io
 from audio_io import AudioTrack
 from profiles import DRUMS
 from windowing import detect_onsets, envelope_db
@@ -40,6 +41,9 @@ SAME_TOL_MS = 5.0          # stesso strumento: colpi forti negli stessi istanti
 AMB_WINDOW_MS = (-3.0, 45.0)
 MAX_HITS = 24              # colpi su cui si misura lo spettro
 CONFIRM_BELOW = 0.75       # sotto questa fiducia la traccia va confermata
+AMB_HEAR_DB = -10.0        # un ambiente sente gli altri strumenti a meno di 10 dB dal proprio livello
+CLOSE_BLEED_DB = -12.0     # ... mentre i loro close mic sentono l'ambiente molto piu' sotto
+HITS_RATIO = 1.5           # il kick (o il rullante) suona almeno 1.5 volte piu' spesso dei tom
 
 BANDS = {"low": (20, 100), "lowmid": (100, 300), "mid": (300, 2000),
          "high": (2000, 8000), "air": (8000, 20000)}
@@ -57,6 +61,8 @@ class Features:
     pitch_hz: float = 0.0     # frequenza dominante 40-400 Hz dopo l'attacco
     tonal: float = 0.0        # quanto il picco 40-400 Hz emerge (0..1)
     onsets: int = 0
+    env: np.ndarray = field(default_factory=lambda: np.zeros(0))   # livello (dB) a passi di 1 ms
+    strong_db: float = -120.0  # livello tipico (mediana) dei colpi forti
 
     @property
     def lows(self) -> float:
@@ -123,6 +129,8 @@ def _track_features(t: AudioTrack) -> Features:
     strong = np.array(ons)[keep]
     slev = levels[keep]
     f.strong = np.sort(strong)
+    f.env = lev.astype(np.float32)
+    f.strong_db = float(np.median(slev))
     dur_min = t.frames / sr / 60.0
     f.hits_per_min = len(strong) / max(dur_min, 1e-6)
     loud = strong[np.argsort(-slev)][:MAX_HITS]
@@ -183,6 +191,15 @@ def _polarity(x: np.ndarray, y: np.ndarray, sr: int, hits: np.ndarray) -> float:
     return float(np.sign(num))
 
 
+def _is_cymbal(f: Features) -> bool:
+    return f.highs > 0.55 and f.lows < 0.15
+
+
+def _is_low(f: Features) -> bool:
+    """Tamburo grave (kick o timpano): energia sotto 100 Hz o nota sotto 90 Hz."""
+    return f.bands.get("low", 0.0) >= 0.35 or (0 < f.pitch_hz < 90 and f.lows > 0.5)
+
+
 def _instrument(f: Features, rank_hits: float) -> AudioGuess:
     """Strumento di un close mic dallo spettro sui colpi forti.
 
@@ -190,7 +207,7 @@ def _instrument(f: Features, rank_hits: float) -> AudioGuess:
     candidati "tamburo" della sessione (1 = quello con piu' colpi)."""
     b = f.bands
     desc = f.describe()
-    if f.highs > 0.55 and f.lows < 0.15:
+    if _is_cymbal(f):
         conf = 0.6 + min(0.3, (f.highs - 0.55) + (0.15 - f.lows))
         return AudioGuess("cymbal", f.name, "main", conf, desc)
     if b["low"] > 0.35 or (f.pitch_hz and f.pitch_hz < 75 and b["low"] + b["lowmid"] > 0.55):
@@ -246,27 +263,42 @@ def classify_session(tracks: list[AudioTrack]) -> dict[str, AudioGuess]:
                                 f"{feats[n].onsets} attacchi: quasi vuota o senza colpi")
     live = [n for n in names if n not in out]
 
-    same = {(a, b): min(_cover(feats[a].strong, feats[b].strong, sr, -SAME_TOL_MS, SAME_TOL_MS),
-                        _cover(feats[b].strong, feats[a].strong, sr, -SAME_TOL_MS, SAME_TOL_MS))
+    # tutto sulla timeline comune (inizi diversi con timestamp BWF)
+    off = audio_io.plan_timeline(tracks).offsets if len(tracks) > 1 else {names[0]: 0}
+    strong = {n: feats[n].strong + off[n] for n in live}
+
+    same = {(a, b): min(_cover(strong[a], strong[b], sr, -SAME_TOL_MS, SAME_TOL_MS),
+                        _cover(strong[b], strong[a], sr, -SAME_TOL_MS, SAME_TOL_MS))
             for a in live for b in live if a != b}
-    cov = {(a, b): _cover(feats[a].strong, feats[b].strong, sr, *AMB_WINDOW_MS)
+    cov = {(a, b): _cover(strong[a], strong[b], sr, *AMB_WINDOW_MS)
            for a in live for b in live if a != b}
 
-    # 1. ambienti
+    def bleed(a: str, b: str) -> float:
+        """Livello di b sui colpi forti di a, rispetto ai colpi forti di b (dB)."""
+        fb = feats[b]
+        hop = sr // 1000
+        idx = (strong[a][:400] - off[b]) // hop
+        vals = [fb.env[i:i + 30].max() for i in idx if 0 <= i < fb.env.size - 1]
+        return float(np.median(vals)) - fb.strong_db if vals else -120.0
+    bl = {(a, b): bleed(a, b) for a in live for b in live if a != b}
+
+    # 1. ambienti: sentono gli altri strumenti quasi forti come il proprio (un close mic li
+    #    sente 15-25 dB sotto), mentre quegli strumenti non sentono loro
     amb = set()
-    for a in live:
-        f = feats[a]
-        covered = [b for b in live if b != a and cov[(a, b)] >= 0.5 and cov[(b, a)] < 0.5]
-        partner = any(same[(a, b)] >= 0.6 for b in live if b != a)
+    for b in live:
+        f = feats[b]
+        hears = [a for a in live if a != b and bl[(a, b)] >= AMB_HEAR_DB and bl[(b, a)] <= CLOSE_BLEED_DB]
+        who = ", ".join(tmap[a].stem for a in hears)
         if f.stereo:
-            amb.add(a)
-            out[a] = AudioGuess("ambience", "Ambienti", "oh", 0.9,
-                                f"file stereo; sente {len(covered)} altre tracce; {f.describe()}")
-        elif len(covered) >= 3 and (f.lows >= 0.12 or partner):
-            amb.add(a)
-            conf = min(0.9, 0.55 + 0.08 * len(covered))
-            out[a] = AudioGuess("ambience", "Ambienti", "", conf,
-                                f"sente i colpi di {len(covered)} altre tracce; {f.describe()}")
+            amb.add(b)
+            out[b] = AudioGuess("ambience", "Ambienti", "oh", 0.9,
+                                f"file stereo; sente {who or 'gli altri'}; {f.describe()}")
+        elif len(hears) >= 2 and not _is_cymbal(f):
+            # (il microfono dell'hi-hat sente forte il rullante, ma e' un close mic)
+            amb.add(b)
+            conf = min(0.92, 0.6 + 0.1 * len(hears))
+            out[b] = AudioGuess("ambience", "Ambienti", "", conf,
+                                f"sente forte anche {who}; {f.describe()}")
     close = [n for n in live if n not in amb]
 
     # 2. microfoni dello stesso strumento
@@ -279,26 +311,48 @@ def classify_session(tracks: list[AudioTrack]) -> dict[str, AudioGuess]:
     for n in close:
         clusters.setdefault(uf.find(n), []).append(n)
 
-    # 3. strumento di ogni gruppo (la traccia piu' "sicura" decide per il gruppo)
-    rates = sorted({feats[n].hits_per_min for n in close})
-    def rank(n):
-        return rates.index(feats[n].hits_per_min) / max(len(rates) - 1, 1) if len(rates) > 1 else 0.5
-    guesses = {n: _instrument(feats[n], rank(n)) for n in close}
+    # 3. strumento di ogni gruppo di microfoni
+    groups = list(clusters.values())
+    rate = {id(m): max(feats[n].hits_per_min for n in m) for m in groups}
+    lead = {id(m): max(m, key=lambda n: feats[n].strong_db) for m in groups}
+    guesses = {id(m): _instrument(feats[lead[id(m)]], 0.5) for m in groups}
+    cat = {id(m): guesses[id(m)].category for m in groups}
+    conf = {id(m): guesses[id(m)].confidence for m in groups}
+    # chi suona piu' spesso: il kick tra i tamburi gravi, il rullante tra gli altri
+    for low in (True, False):
+        pool = [m for m in groups if cat[id(m)] != "cymbal"
+                and (cat[id(m)] in ("kick",) or _is_low(feats[lead[id(m)]])) == low]
+        if not pool:
+            continue
+        pool.sort(key=lambda m: -rate[id(m)])
+        top, rest = pool[0], pool[1:]
+        main = "kick" if low else "snare"
+        if rest:
+            ratio = rate[id(top)] / max(rate[id(rest[0])], 1e-9)
+            if ratio >= HITS_RATIO:
+                c = float(np.clip(0.8 + 0.1 * (ratio - HITS_RATIO), 0.8, 0.92))
+                cat[id(top)], conf[id(top)] = main, c
+                for m in rest:
+                    cat[id(m)], conf[id(m)] = "tom", c
+            else:
+                for m in pool:   # suonano quasi uguale: decide lo spettro, con fiducia bassa
+                    conf[id(m)] = min(conf[id(m)], 0.6)
+        elif cat[id(top)] not in (main, "tom"):
+            conf[id(top)] = min(conf[id(top)], 0.6)
     toms = []
-    for members in clusters.values():
-        lead = max(members, key=lambda n: guesses[n].confidence)
-        g = guesses[lead]
-        bonus = 0.1 if len(members) > 1 and all(guesses[m].category == g.category for m in members) else 0.0
+    for members in groups:
+        k = id(members)
+        g = guesses[k]
+        c = cat[k]
+        label = {"kick": "Kick", "snare": "Rullante", "tom": "Tom"}.get(c, g.label)
         for m in members:
-            mine = guesses[m]
-            label = m if g.category == "cymbal" else g.label
-            out[m] = AudioGuess(g.category, tmap[m].stem if g.category == "cymbal" else label,
-                                "main", min(0.95, g.confidence + bonus),
-                                mine.detail + ("" if len(members) == 1 else
-                                               f"; stessi colpi di {', '.join(tmap[o].stem for o in members if o != m)}"))
+            out[m] = AudioGuess(c, tmap[m].stem if c == "cymbal" else label, "main",
+                                min(0.95, conf[k] + (0.05 if len(members) > 1 else 0.0)),
+                                feats[m].describe() + ("" if len(members) == 1 else
+                                f"; stessi colpi di {', '.join(tmap[o].stem for o in members if o != m)}"))
         if len(members) > 1:
-            _roles(g.category, members, feats, tmap, sr, out)
-        if g.category == "tom":
+            _roles(c, members, feats, tmap, sr, out)
+        if c == "tom":
             toms.append(members)
     # tom numerati dal piu' acuto al piu' grave
     toms.sort(key=lambda ms: -float(np.median([feats[m].pitch_hz for m in ms])))
@@ -313,9 +367,9 @@ def classify_session(tracks: list[AudioTrack]) -> dict[str, AudioGuess]:
             ds = []
             for b in close:
                 if cov[(a, b)] >= 0.5:
-                    i = np.searchsorted(feats[a].strong, feats[b].strong + al.ms_to_samples(-3.0, sr))
-                    i = np.minimum(i, feats[a].strong.size - 1)
-                    d = (feats[a].strong[i] - feats[b].strong) / sr * 1e3
+                    i = np.searchsorted(strong[a], strong[b] + al.ms_to_samples(-3.0, sr))
+                    i = np.minimum(i, strong[a].size - 1)
+                    d = (strong[a][i] - strong[b]) / sr * 1e3
                     ds.extend(d[(d > -3) & (d < 45)].tolist())
             delays[a] = float(np.median(ds)) if ds else 0.0
         for a in amb:

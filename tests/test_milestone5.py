@@ -126,11 +126,13 @@ def test_groups_linked_to_overheads(kit_session):
     assert shift_ms(k, "Kick Out.wav") - shift_ms(k, "Kick In.wav") == pytest.approx(-0.90, abs=0.03)
 
 
-def test_floor_unreliable_not_moved(kit_session):
-    # il floor colpisce sempre insieme all'hi-hat: stima ambigua -> fermo
-    assert kit_session.decision("Floor Tom.wav").applied_lag == 0.0
+def test_floor_read_hit_by_hit(kit_session):
+    # il floor colpisce sempre insieme all'hi-hat: la correlazione sull'intera traccia era
+    # ambigua; la stima colpo per colpo lo legge. Dopo lo spostamento degli OH (-2.75 ms) il
+    # floor arriva in OH R a -0.05 ms e nel close mic a +0.15: -0.20 ms (OH R, il piu' vicino)
+    assert shift_ms(kit_session, "Floor Tom.wav") == pytest.approx(-0.20, abs=0.03)
     g = next(g for g in kit_session.kit.groups if g.label == "Floor")
-    assert "affidabile" in g.link_reason
+    assert g.link_result is not None and g.link_result.hits.reliable
 
 
 # --------------------------------------------------------------------------- #

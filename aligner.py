@@ -403,7 +403,8 @@ class AlignmentResult:
             "polarity_deg": self.polarity_deg,
             "xcorr_coeff_at_lag": round(self.xcorr_coeff_at_lag, 4),
             "phat_peak": round(self.phat_peak, 4),
-            "peak_to_sidelobe": round(self.peak_to_sidelobe, 3),
+            "peak_to_sidelobe": (round(self.peak_to_sidelobe, 3)
+                                 if np.isfinite(self.peak_to_sidelobe) else None),
             "at_window_edge": self.at_window_edge,
             "corr_before": round(self.corr_before, 4),
             "corr_after": round(self.corr_after, 4),
@@ -411,6 +412,7 @@ class AlignmentResult:
             "refine": self.refine,
             "periodicity_ms": None if self.periodicity_ms is None else round(self.periodicity_ms, 3),
             "alternatives": [c.to_dict() for c in self.alternatives],
+            **({"hits": self.hits.to_dict()} if getattr(self, "hits", None) is not None else {}),
         }
 
 

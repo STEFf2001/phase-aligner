@@ -112,7 +112,7 @@ def build_markdown(session: batch.Session, diag: dict, user_notes: str = "") -> 
         L += ["", "## Kit mode",
               f"- Ancoraggio: {k.config.anchor}; ambienti: {k.config.ambience}; collegamento gruppi: "
               f"{k.config.link_groups}; protezione basse: {k.config.low_guard_db:g} dB",
-              f"- Criterio di successo (ottave sotto 500 Hz >= 0 dB e nessuna traccia peggiorata): "
+              f"- Criterio di successo (nessuna perdita sotto 500 Hz oltre 0.25 dB e nessuna traccia peggiorata): "
               f"{'SI' if k.success_low and not k.worse_tracks else 'NO'}"
               + (f" (peggiorate: {', '.join(k.worse_tracks)})" if k.worse_tracks else ""),
               "", "| Gruppo | Reference | Tracce | Collegamento |", "|---|---|---|---|"]

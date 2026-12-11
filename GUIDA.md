@@ -215,13 +215,27 @@ sul rientro del rullante, i tom sul rullante e così via. Il **Kit mode** lavora
 2. **Allinea dentro ogni gruppo** sul suo Reference (Kick In, Snare Top, ogni tom per conto suo),
    con le finestre sui colpi di *quello* strumento. Polarità e all-pass come sempre.
 3. **Allinea gli ambienti** (overhead in coppia, room) all'**ancoraggio**: rullante (default),
-   kick, oppure la media dei due.
+   kick, oppure la media dei due. Il ritardo si misura **colpo per colpo**: ogni colpo
+   dell'ancoraggio viene confrontato da solo con l'overhead, e vale il ritardo su cui la maggior
+   parte dei colpi è d'accordo (entro ±0,25 ms). Se meno di metà dei colpi è d'accordo, o sono
+   meno di 6, la traccia resta ferma: succede spesso con la room, che arriva tardi e mescola
+   riflessioni diverse a ogni colpo.
+
+   La coppia di overhead (`OH L`/`OH R`, `OH_SX`/`OH_DX`, `Sinistra`/`Destra`, anche con il
+   numero di traccia davanti) si sposta **in blocco**, così l'immagine stereo non cambia. La
+   polarità invece si decide **microfono per microfono**: se un overhead è montato o cablato al
+   contrario rispetto all'altro viene girato solo quello, con un avviso. Ascolta la coppia in
+   mono prima e dopo per verificarlo.
 4. **Collega i gruppi agli overhead**: ogni gruppo si sposta in blocco per sommare al meglio
    con gli overhead sul proprio strumento. Gli scarti interni del gruppo restano quelli del passo 2.
    Si usano solo i colpi propri: gli attacchi che in un altro close mic sono più forti
-   (rientro) e i "rimbalzi" nella coda dello stesso colpo vengono scartati.
+   (rientro) e i "rimbalzi" nella coda dello stesso colpo vengono scartati. Anche qui la misura
+   è colpo per colpo, in tre bande (le basse per i tom, la banda media per il battente del
+   kick): vince quella con più colpi d'accordo. Un gruppo che non somma meglio con gli
+   overhead dopo lo spostamento resta fermo.
 5. **Protezioni**:
-   - tom e piatti con stima poco affidabile restano fermi;
+   - le tracce con stima poco affidabile (pochi colpi d'accordo) restano ferme, e il report
+     dice quanti colpi erano d'accordo;
    - ogni passo viene giudicato sul risultato finale. Se fa perdere più di 0,5 dB alla somma
      del kit a 63/125/250 Hz viene annullato e segnalato.
 
@@ -234,8 +248,8 @@ resta ferma.
 
 Il report mostra per ogni gruppo il Reference, gli spostamenti, la polarità e la correlazione
 prima → dopo. Mostra anche il guadagno per ottava della somma del kit, con le basse in evidenza,
-e il **criterio di successo**: somma ≥ 0 dB in tutte le ottave sotto 500 Hz e nessuna traccia
-peggiorata. Nel player puoi ascoltare in A/B la somma completa, ogni gruppo da solo e ogni
+e il **criterio di successo**: nessuna perdita nelle ottave sotto 500 Hz (tolleranza 0,25 dB,
+sotto la soglia di udibilità) e nessuna traccia peggiorata. Nel player puoi ascoltare in A/B la somma completa, ogni gruppo da solo e ogni
 traccia con il suo riferimento.
 
 ### Layering DI + ampli (chitarra/basso)

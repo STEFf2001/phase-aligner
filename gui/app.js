@@ -376,7 +376,7 @@ function renderKit(k) {
     · collegamento gruppi: ${k.link_groups ? "sì" : "no"}</div>
     <div class="small" style="margin-top:6px">Somma dell'intero kit, guadagno per ottava (dopo − prima; in evidenza le basse):</div>
     <div class="octaves">${oct}</div>
-    <div class="small">Ottave sotto 500 Hz ≥ 0 dB: <b>${k.success.low_octaves_ok ? "sì" : "no"}</b> ·
+    <div class="small">Ottave sotto 500 Hz senza perdite (tolleranza 0,25 dB): <b>${k.success.low_octaves_ok ? "sì" : "no"}</b> ·
       tracce con correlazione peggiorata: <b>${k.success.worse_tracks.length ? esc(k.success.worse_tracks.join(", ")) : "nessuna"}</b></div></div>`;
   h += `<div class="kit-box"><h4>Gruppi</h4><table class="summary-table"><thead><tr><th>Gruppo</th><th>Reference</th><th>Tracce</th><th>Collegamento</th><th></th></tr></thead><tbody>`;
   for (const g of k.groups) {

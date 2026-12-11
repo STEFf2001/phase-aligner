@@ -39,8 +39,9 @@ LINK_STRATEGIES = ("earliest", "mean", "sum")
 PEAK_SELECT = ("phat", "corr")
 
 _PAIR_PATTERNS = [
-    re.compile(r"^(?P<base>.+?)[ _\-.](?P<side>l|r|left|right|links|rechts)$", re.IGNORECASE),
-    re.compile(r"^(?P<base>.+?)(?P<side>left|right)$", re.IGNORECASE),
+    re.compile(r"^(?P<base>.+?)[ _\-.](?P<side>l|r|left|right|links|rechts|sx|dx|sinistra|destra)$",
+               re.IGNORECASE),
+    re.compile(r"^(?P<base>.+?)(?P<side>left|right|sinistra|destra)$", re.IGNORECASE),
 ]
 
 
@@ -218,8 +219,9 @@ def find_stereo_pairs(tracks: list[AudioTrack]) -> list[tuple[str, str]]:
             m = pat.match(t.stem)
             if m:
                 side = m.group("side").lower()
-                key = "L" if side in ("l", "left", "links") else "R"
-                sides.setdefault(m.group("base").lower(), {})[key] = t.name
+                key = "L" if side in ("l", "left", "links", "sx", "sinistra") else "R"
+                base = re.sub(r"^\d+[\s_\-.]*", "", m.group("base")).strip(" _-.").lower()
+                sides.setdefault(base or m.group("base").lower(), {})[key] = t.name
                 break
     return [(v["L"], v["R"]) for _, v in sorted(sides.items()) if "L" in v and "R" in v]
 
@@ -714,7 +716,9 @@ def format_table(session: Session) -> str:
                          "+1.000", "+1.000"])
             continue
         det = "/".join(f"{m.result.lag_samples:.3f}" for m in d.members) or "-"
-        psr = "/".join(f"{m.result.peak_to_sidelobe:.1f}" for m in d.members) or "-"
+        psr = "/".join(f"{m.result.peak_to_sidelobe:.1f}" if np.isfinite(m.result.peak_to_sidelobe)
+                       else f"c{m.result.hits.agree:.0%}" if getattr(m.result, "hits", None) else "-"
+                       for m in d.members) or "-"
         nwin = "/".join(str(m.n_windows) for m in d.members) or "-"
         if session.kit is not None:
             role = d.group or "-"

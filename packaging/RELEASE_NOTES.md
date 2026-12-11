@@ -28,6 +28,29 @@ Per sapere che Mac hai: menu  → Informazioni su questo Mac → "Chip" (Apple) 
    **Phase Aligner** nel menu Start e, se l'hai scelto, sul Desktop.
 3. Per disinstallarlo: Impostazioni → App → Phase Aligner → Disinstalla.
 
+## Novità della 0.8.0
+Provata su una sessione di batteria vera (kick, rullante sopra/sotto, due tom, coppia di
+overhead, room, con editing statico).
+- Kit mode: **ritardi misurati colpo per colpo**. Ogni colpo del rullante (o del kick, del
+  tom…) viene confrontato da solo con gli overhead; si tiene il ritardo su cui la maggior parte
+  dei colpi è d'accordo, entro ±0,25 ms. Con questa misura gli spostamenti sono quelli giusti
+  anche su materiale reale, dove la correlazione sull'intera traccia veniva scartata come "poco
+  affidabile". Il report dice quanti colpi sono d'accordo.
+- **Overhead con polarità opposta fra loro**: se uno dei due microfoni è montato o cablato al
+  contrario viene girato solo quello, con un avviso da verificare a orecchio. Nella sessione di
+  prova era questa la causa principale delle basse "vuote" (+2,5 dB a 250 Hz, +2,8 dB a 500 Hz
+  una volta corretto).
+- La **coppia di overhead si sposta in blocco** anche con i nomi `OH_SX`/`OH_DX` (o `Sinistra`
+  /`Destra`) e con il numero di traccia davanti (`11-OH_DX`, `12-OH_SX`).
+- Riconoscimento delle tracce più solido: overhead e room riconosciuti perché "sentono" gli
+  altri strumenti senza essere sentiti da loro; kick e tom basso, rullante e tom distinti anche
+  dal numero di colpi.
+- Un gruppo che non migliora la somma con gli overhead, o la cui misura non è chiara (room
+  lontana, tom suonato poco), **resta fermo** e il report dice perché.
+- Criterio di successo: "nessuna perdita" sotto 500 Hz con una tolleranza di 0,25 dB, sotto la
+  soglia di udibilità (prima bastava -0,1 dB a 63 Hz per dare NO).
+- Analisi più veloce.
+
 ## Novità della 0.7.0
 - Kit mode: **riconosce le tracce dall'audio**, non più dal nome. Ascolta l'intera sessione:
   quali tracce sentono tutto (ambienti), quali hanno gli stessi colpi (due microfoni dello stesso

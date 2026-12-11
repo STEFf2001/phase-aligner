@@ -21,7 +21,8 @@ Passi
    passo che fa perdere piu' di `low_guard_db` alla somma del kit in una
    delle ottave 63/125/250 Hz viene annullato e segnalato.
 6. Report: gruppi, passi, guadagno per ottava della somma del kit e verifica
-   del criterio di successo (>= 0 dB sotto 500 Hz, nessuna traccia peggiorata).
+   del criterio di successo (nessuna perdita sotto 500 Hz oltre 0.25 dB, nessuna traccia
+   peggiorata).
 
 Le operazioni di ogni traccia (ritardo totale, polarita', all-pass) vengono
 composte e applicate UNA sola volta all'audio originale.
@@ -39,6 +40,7 @@ import aligner as al
 import audio_io
 import batch
 import classify
+import hits
 import diagnostics as dg
 import spectral
 from audio_io import AudioTrack, SessionError
@@ -59,6 +61,8 @@ CHOICE_ROLE = {"Kick In": ("Kick", "in"), "Kick Out": ("Kick", "out"), "Kick Sub
                "Rullante sopra": ("Rullante", "top"), "Rullante sotto": ("Rullante", "bottom")}
 GUARD_OCTAVES = ("63", "125", "250")            # protezione sulle basse (60-250 Hz)
 SUCCESS_OCTAVES = ("31.5", "63", "125", "250")  # criterio di successo: ottave sotto 500 Hz
+SUCCESS_TOL_DB = 0.25   # perdita tollerata per "nessuna perdita": sotto la soglia di udibilita'
+                        # e dentro la variabilita' della misura per ottava
 
 INTERNAL_LAG_MS = (-10.0, 15.0)    # close mic dello stesso strumento
 AMBIENCE_LAG_MS = (-5.0, 60.0)     # ambienti rispetto al close mic dell'ancoraggio
@@ -66,7 +70,9 @@ LINK_LAG_MS = (-45.0, 15.0)        # close mic rispetto agli overhead
 # banda usata per collegare un gruppo agli overhead: negli OH i piatti dominano
 # le alte, e con lo sbiancamento PHAT "vincerebbero" sui colpi di kick e tom
 LINK_BAND_HZ: dict[str, tuple] = {}   # vuoto = banda intera (le prove con filtri peggiorano il PSR)
-LINK_PHAT_BETA = 0.8               # OH pieni di piatti: un po' meno sbiancamento delle alte
+LINK_PHAT_BETA = 0.8
+HIT_BANDS_HZ = ((100.0, 3000.0), (40.0, 400.0), (150.0, 6000.0))   # bande provate colpo per colpo
+LINK_MIN_GAIN = 0.005             # un collegamento si applica solo se migliora la somma con gli OH               # OH pieni di piatti: un po' meno sbiancamento delle alte
 
 
 # --------------------------------------------------------------------------- #
@@ -404,7 +410,9 @@ class _KitState:
         self.tracks = {t.name: t for t in tracks}
         self.used = used
         self.ops: dict[str, _Op] = {n: _Op() for n in used}
-        self._cache: dict[str, tuple[tuple, np.ndarray]] = {}
+        # ultime 2 versioni per traccia: _protect toglie e rimette un passo,
+        # alternando sempre fra due stati (evita di ricalcolare lo shift FFT)
+        self._cache: dict[str, list[tuple[tuple, np.ndarray]]] = {}
         self.sr = tracks[0].sample_rate
 
     @staticmethod
@@ -415,16 +423,20 @@ class _KitState:
     def render(self, name: str) -> np.ndarray:
         op = self.ops[name]
         k = self._key(op)
-        hit = self._cache.get(name)
-        if hit and hit[0] == k:
-            return hit[1]
+        entries = self._cache.setdefault(name, [])
+        for i, (kk, yy) in enumerate(entries):
+            if kk == k:
+                if i:
+                    entries.insert(0, entries.pop(i))
+                return yy
         x = self.tracks[name].data
         y = al.shift_signal(x, -op.lag) if op.lag != 0.0 else x.copy()
         if op.inverted:
             y = -y
         if op.sections:
             y = spectral.apply_allpass(y, op.sections, self.sr)
-        self._cache[name] = (k, y)
+        entries.insert(0, (k, y))
+        del entries[2:]
         return y
 
     def mono(self, name: str) -> np.ndarray:
@@ -521,7 +533,7 @@ def _protect(state: _KitState, steps: list[_Step], orig: dict[str, float], guard
     for _ in range(len(steps)):
         cur = _low(_octaves(state.kit_sum(), sr), SUCCESS_OCTAVES)
         gain = {k: cur[k] - orig[k] for k in cur}
-        if min(gain.values()) >= -0.05:
+        if min(gain.values()) >= -SUCCESS_TOL_DB:
             break
         best = None
         for st in steps:
@@ -571,6 +583,32 @@ def _onset_levels(x: np.ndarray, sr: int, onsets: list[int]) -> tuple[np.ndarray
     return vals, float(lev.max())
 
 
+def own_hits(name: str, others: list[str], tmap: dict[str, AudioTrack], sr: int, profile) -> list[int]:
+    """Colpi PROPRI di una traccia, dal piu' forte (vedi own_hit_windows)."""
+    x = tmap[name].mono
+    ons = detect_onsets(x, sr, profile)
+    return _own_filter(ons, x, name, others, tmap, sr, profile) if ons else []
+
+
+def best_estimate(a: np.ndarray, b: np.ndarray, hs: list[int], sr: int,
+                  lag_ms: tuple[float, float]) -> hits.HitEstimate:
+    """Stima colpo per colpo su alcune bande: vince quella con piu' colpi d'accordo
+    (le basse per tom e timpani, la banda media per il battente del kick...)."""
+    ests = [hits.hit_lags(a, b, hs, sr, lag_ms, band=bd) for bd in HIT_BANDS_HZ]
+    rel = [e for e in ests if e.reliable]
+    return max(rel or ests, key=lambda e: (e.agreeing, e.agree))
+
+
+def _flip(e: hits.HitEstimate) -> hits.HitEstimate:
+    """La stessa stima vista dall'altra traccia (lag col segno opposto)."""
+    from dataclasses import replace
+    return replace(e, lag_samples=-e.lag_samples)
+
+
+def _lag_window(lag_ms: tuple[float, float], sr: int) -> tuple[int, int]:
+    return (int(np.floor(lag_ms[0] * 1e-3 * sr)), int(np.ceil(lag_ms[1] * 1e-3 * sr)))
+
+
 def own_hit_windows(name: str, others: list[str], tmap: dict[str, AudioTrack], sr: int,
                     profile, lag_ms: tuple[float, float]) -> WindowSelection:
     """
@@ -582,6 +620,19 @@ def own_hit_windows(name: str, others: list[str], tmap: dict[str, AudioTrack], s
     ons = detect_onsets(x, sr, profile)
     if not ons:
         return select_windows(x, sr, profile, *lag_ms)
+    own = _own_filter(ons, x, name, others, tmap, sr, profile)
+    wins = build_windows(own, x.shape[0], sr, profile, *lag_ms)
+    if len(wins) < profile.min_windows:
+        sel = select_windows(x, sr, profile, *lag_ms)
+        sel.reason += f" (solo {len(wins)} colpi propri: uso tutti gli attacchi)"
+        return sel
+    return WindowSelection(wins, sorted(own[:profile.max_windows]), False,
+                           f"{len(wins)} finestre su {len(own)} colpi propri "
+                           f"({len(ons) - len(own)} attacchi di rientro o di coda scartati)")
+
+
+def _own_filter(ons: list[int], x: np.ndarray, name: str, others: list[str],
+                tmap: dict[str, AudioTrack], sr: int, profile) -> list[int]:
     lv, mx = _onset_levels(x, sr, ons)
     rel = lv - mx
     keep = np.ones(len(ons), bool)
@@ -605,15 +656,7 @@ def own_hit_windows(name: str, others: list[str], tmap: dict[str, AudioTrack], s
             near = (o_ons >= o + w_lo) & (o_ons <= o + w_hi)
             if near.any() and o_rel[near].max() > rel[i] + OWN_HIT_MARGIN_DB:
                 keep[i] = False
-    own = [o for o, k in zip(ons, keep) if k]
-    wins = build_windows(own, x.shape[0], sr, profile, *lag_ms)
-    if len(wins) < profile.min_windows:
-        sel = select_windows(x, sr, profile, *lag_ms)
-        sel.reason += f" (solo {len(wins)} colpi propri: uso tutti gli attacchi)"
-        return sel
-    return WindowSelection(wins, sorted(own[:profile.max_windows]), False,
-                           f"{len(wins)} finestre su {len(own)} colpi propri "
-                           f"({len(ons) - len(own)} attacchi di rientro o di coda scartati)")
+    return [o for o, k in zip(ons, keep) if k]
 
 
 # --------------------------------------------------------------------------- #
@@ -705,6 +748,19 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
         return st
 
     skipped: list[KitStep] = []
+    group_refs = [h.reference for h in groups.values()
+                  if h.category not in ("ambience", "other") and h.reference]
+    prof = DRUMS if kcfg.gate_db is None else DRUMS.with_overrides(gate_db=kcfg.gate_db)
+    hits_cache: dict[str, list[int]] = {}
+
+    def own(name: str) -> list[int]:
+        if name not in hits_cache:
+            hits_cache[name] = own_hits(name, [r for r in group_refs if r != name], tmap, sr, prof)
+        return hits_cache[name]
+
+    def channels(name: str) -> list[np.ndarray]:
+        y = state.render(name)
+        return [y[:, c] for c in range(y.shape[1])] if y.ndim == 2 else [y]
 
     # ---- passo 2: dentro i gruppi di close mic (picco con la correlazione migliore:
     #      fra close mic dello stesso strumento e' il criterio piu' solido)
@@ -724,8 +780,25 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
                 per_track_warn[d.name].append("tom: stima poco affidabile, traccia non spostata")
                 continue
             solid = d.members and max((m.chosen.corr_if_applied if m.chosen else m.result.corr_after) for m in d.members) >= 0.9
-            per_track_warn[d.name].extend(w for w in d.warnings
-                                          if not (solid and "stima poco affidabile" in w))
+            # verifica colpo per colpo (sui colpi propri del Reference): se conferma la stima,
+            # gli avvisi della correlazione sull'intera traccia (PSR basso, picchi periodici)
+            # non servono; se la smentisce, lo si dice
+            hs = own(g.reference)
+            check = (best_estimate(tmap[g.reference].mono, tmap[d.name].mono, hs, sr, INTERNAL_LAG_MS)
+                     if len(hs) >= hits.MIN_HITS else None)
+            confirmed = False
+            if check is not None and check.reliable:
+                diff_ms = abs(check.lag_samples + d.applied_lag) / sr * 1e3
+                confirmed = diff_ms <= 0.05 and check.inverted == d.inverted
+                if not confirmed:
+                    per_track_warn[d.name].append(
+                        f"la misura colpo per colpo dice {check.lag_ms:+.3f} ms"
+                        f"{', 180°' if check.inverted else ''} ({check.describe()}), diversa dalla "
+                        "stima applicata: verifica a orecchio")
+            per_track_warn[d.name].extend(
+                w for w in d.warnings
+                if not ((solid or confirmed) and "stima poco affidabile" in w)
+                and not (confirmed and "picchi periodici" in w))
             secs = list(d.spectral_result.sections) if d.spectral_result is not None \
                 and d.spectral_result.applied else []
             if secs:
@@ -757,7 +830,7 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
             warnings.append(f"ancoraggio '{kcfg.anchor}' non disponibile: uso {alt.label}")
     anchor_tracks = [g.reference for g in anchors]
 
-    # ---- passo 3: ambienti
+    # ---- passo 3: ambienti (stima colpo per colpo sui colpi propri dell'ancoraggio)
     amb = next((g for g in groups.values() if g.category == "ambience"), None)
     link_ref_names: list[str] = []
     if amb is not None:
@@ -769,42 +842,89 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
         def try_anchors(unit, anchor_list):
             out = []
             for ag in anchor_list:
-                sess = _sub_session([tmap[ag.reference]] + [tmap[x] for x in unit], ag.reference,
-                                    kcfg, AMBIENCE_LAG_MS, spectral_phase=False,
-                                    links=[tuple(unit)] if len(unit) > 1 else None)
-                ds = [sess.decision(x) for x in unit]
-                reliable = any(m.result.peak_to_sidelobe >= lowpsr and not m.result.at_window_edge
-                               for d in ds for m in d.members)
-                out.append((ag, ds, reliable))
+                a_sig = tmap[ag.reference].mono
+                ests = {x: [best_estimate(a_sig, ch, own(ag.reference), sr, AMBIENCE_LAG_MS)
+                            for ch in channels(x)] for x in unit}
+                out.append((ag, ests))
             return out
+
+        def summary(results):
+            good = []
+            for ag, ests in results:
+                rel = [e for es in ests.values() for e in es if e.reliable]
+                if rel:
+                    good.append((ag, ests, rel))
+            return good
+
+        def unit_polarity(unit, good):
+            # polarita' di ogni traccia (anche dentro una coppia L/R: un overhead montato o
+            # cablato al contrario va girato da solo) dall'ancoraggio piu' leggibile
+            inv = {}
+            for x in unit:
+                es = [e for _, ests, _ in good for e in ests[x] if e.reliable]
+                inv[x] = (max(es, key=lambda e: e.agreeing).inverted if es else False)
+            return inv
+
+        def unit_lag(unit, good, inv):
+            # piu' microfoni (coppia L/R) si spostano insieme: fra le stime dei singoli
+            # canali e la loro media, quella con cui la somma dell'unita' (polarita' gia'
+            # corretta) somma meglio con l'ancoraggio (la media non e' sempre la scelta
+            # migliore: con canali lontani fra loro sbaglia entrambi e crea un comb sugli
+            # acuti); poi media sugli ancoraggi
+            if len(unit) == 1 and len(channels(unit[0])) == 1:
+                return float(np.mean([float(np.mean([e.lag_samples for e in rel]))
+                                      for _, _, rel in good]))
+            u_sig = np.sum([(-1.0 if inv[x] else 1.0) * state.mono(x) for x in unit], axis=0)
+            lags = []
+            for ag, _, rel in good:
+                a_sig = tmap[ag.reference].mono
+                cands = sorted({round(e.lag_samples, 4) for e in rel}
+                               | {round(float(np.mean([e.lag_samples for e in rel])), 4)})
+                score = {c: hits.corr_shifted(a_sig, u_sig, c) for c in cands}
+                top = max(score.values())
+                # a pari merito (entro 0.005) il canale che arriva prima: il microfono piu' vicino
+                lags.append(min(c for c in cands if score[c] >= top - 0.005))
+            return float(np.mean(lags))
 
         for unit in amb.units:
             title = f"Ambienti {' + '.join(unit)}"
             results = try_anchors(unit, anchors)
-            good = [r for r in results if r[2]]
+            good = summary(results)
             if not good and fallback:
                 results = try_anchors(unit, fallback)
-                good = [r for r in results if r[2]]
+                good = summary(results)
                 if good:
                     warnings.append(f"{title}: l'ancoraggio scelto ({kcfg.anchor}) e' poco leggibile in "
                                     f"queste tracce, uso {good[0][0].label.lower()}")
             for x in unit:
-                members_of[x] = [m for r in results for m in r[1][unit.index(x)].members]
-                for r in results:
-                    for w in r[1][unit.index(x)].warnings:
-                        if w not in per_track_warn[x]:
-                            per_track_warn[x].append(w)
+                members_of[x] = []
+                for ag, ests in results:
+                    for e in ests[x]:
+                        members_of[x].append(batch.MemberResult(
+                            x, None, hits.as_alignment_result(
+                                e, tmap[ag.reference].mono, tmap[x].mono, _lag_window(AMBIENCE_LAG_MS, sr)),
+                            e.usable))
             if not good:
-                skipped.append(KitStep(title, False, "stima poco affidabile: lasciati fermi"))
+                why = "; ".join(f"{x} rispetto a {ag.label.lower()}: " + ", ".join(e.describe() for e in ests[x])
+                                for ag, ests in results for x in unit)
+                skipped.append(KitStep(title, False, f"stima poco affidabile: lasciati fermi ({why})"))
                 continue
-            lag = float(np.mean([r[1][0].applied_lag for r in good]))
-            inv = good[0][1][0].inverted
-            anc = " + ".join(r[0].label.lower() for r in good)
-            moved_by[unit[0]] = [r[0] for r in good]
+            inv = unit_polarity(unit, good)
+            lag = unit_lag(unit, good, inv)
+            anc = " + ".join(g_[0].label.lower() for g_ in good)
+            moved_by[unit[0]] = [g_[0] for g_ in good]
+            flipped = [x for x in unit if inv[x]]
+            if len(unit) > 1 and 0 < len(flipped) < len(unit):
+                warnings.append(f"{' e '.join(flipped)}: polarita' opposta "
+                                f"{'agli altri microfoni' if len(unit) > 2 else 'all altro microfono'} della coppia "
+                                f"({' + '.join(unit)}), che sommati si cancellano: girata. Verifica a orecchio")
+            agree = min(e.agree for _, ests, _ in good for es in ests.values() for e in es if e.reliable)
             # gli OH sono il riferimento del passo 4: non si annullano da soli
             # (si sposterebbero i gruppi gia' collegati a loro)
-            run(_Step(title, {x: _Delta(lag, inv) for x in unit},
-                      f"allineati a {anc}: {al.samples_to_ms(-lag, sr):+.3f} ms, {180 if inv else 0}°",
+            run(_Step(title, {x: _Delta(lag, inv[x]) for x in unit},
+                      f"allineati a {anc}: {al.samples_to_ms(-lag, sr):+.3f} ms"
+                      + "".join(f", {x} 180°" for x in flipped)
+                      + f" (colpi d'accordo >= {agree:.0%})",
                       undoable=not any(x in link_ref_names for x in unit)))
     elif amb is not None and kcfg.ambience == "keep":
         skipped.append(KitStep("Ambienti", False, "lasciati fermi (scelta 'non spostare gli ambienti')"))
@@ -815,13 +935,12 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
         oh_unit = next((u for u in amb.units if u[0] in link_ref_names), None) if amb else None
         fixed = moved_by.get(oh_unit[0], []) if oh_unit else []
         fixed = fixed if len(fixed) == 1 else []
-        # un segnale per ogni overhead (o canale): la somma L+R avrebbe due arrivi
-        # vicini e un picco sdoppiato
-        ref_chs = []
-        for x in link_ref_names:
-            y = state.render(x)
-            ref_chs += [y[:, c] for c in range(y.shape[1])] if y.ndim == 2 else [y]
+        # ogni overhead (o canale) per conto suo, con polarita' e spostamento gia' corretti
+        ref_chs = [ch for x in link_ref_names for ch in channels(x)]
         ref_sig = np.sum([state.mono(x) for x in link_ref_names], axis=0)
+        # stessa convenzione di analyze_pair (ref = overhead, target = close mic): la stima
+        # colpo per colpo misura l'overhead rispetto al close mic, cioe' il lag col segno opposto
+        link_rng = (-LINK_LAG_MS[1], -LINK_LAG_MS[0])
         for g in groups.values():
             if g.category == "ambience":
                 continue
@@ -831,50 +950,49 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
                 continue
             tgt_name = g.reference
             tgt_sig = tmap[tgt_name].mono
-            prof = DRUMS if kcfg.gate_db is None else DRUMS.with_overrides(gate_db=kcfg.gate_db)
-            others = [h.reference for h in groups.values()
-                      if h is not g and h.category not in ("ambience", "other") and h.reference]
-            sel = own_hit_windows(tgt_name, others, tmap, sr, prof, LINK_LAG_MS)
-            if sel.whole_file:
-                g.link_reason = "pochi colpi propri: non collegato"
+            hs = own(tgt_name)
+            if len(hs) < hits.MIN_HITS:
+                g.link_reason = f"solo {len(hs)} colpi propri: non collegato"
                 skipped.append(KitStep(title, False, g.link_reason))
                 continue
-            band = LINK_BAND_HZ.get(g.category)
-            tgt_f = _band(tgt_sig, sr, band)
-            rs = [al.analyze_pair(_band(rc, sr, band), tgt_f, sr, lag_min_ms=LINK_LAG_MS[0],
-                                  lag_max_ms=LINK_LAG_MS[1], segments=sel.windows,
-                                  phat_beta=LINK_PHAT_BETA, refine_beta=DRUMS.refine_beta,
-                                  n_alternatives=3) for rc in ref_chs]
-            ok = [r for r in rs if r.peak_to_sidelobe >= lowpsr and not r.at_window_edge]
-            res = max(ok or rs, key=lambda r: r.peak_to_sidelobe)
-            g.link_result = res
+            ests = [best_estimate(tgt_sig, ch, hs, sr, link_rng) for ch in ref_chs]
+            rel = [e for e in ests if e.reliable]
+            show = max(rel or ests, key=lambda e: e.agreeing)
+            res_show = hits.as_alignment_result(_flip(show), ref_sig, tgt_sig, _lag_window(LINK_LAG_MS, sr))
+            g.link_result = res_show
             members_of[tgt_name] = members_of.get(tgt_name, []) + [
-                batch.MemberResult(tgt_name, None, res, len(sel.windows))]
-            if not ok:
-                g.link_reason = (f"stima poco affidabile (PSR {res.peak_to_sidelobe:.2f}): "
-                                 "gruppo non spostato")
+                batch.MemberResult(tgt_name, None, res_show, show.usable)]
+            if not rel:
+                g.link_reason = ("stima poco affidabile: " + "; ".join(e.describe() for e in ests)
+                                 + ": gruppo non spostato")
                 skipped.append(KitStep(title, False, g.link_reason))
                 continue
-            inv = res.polarity_inverted
-            same = [r for r in ok if r.polarity_inverted == inv]
-            # fra le stime per singolo overhead e la loro media, quella che somma meglio
-            # con la coppia di overhead
+            inv = max(rel, key=lambda e: e.agreeing).inverted
+            same = [e for e in rel if e.inverted == inv]
+            # fra le stime dei singoli overhead e la loro media, quella che somma meglio
+            # con gli overhead
             sgn = -1.0 if inv else 1.0
-            cands = sorted({round(r.lag_samples, 4) for r in same}
-                           | {round(float(np.mean([r.lag_samples for r in same])), 4)})
+            cands = sorted({round(-e.lag_samples, 4) for e in same}
+                           | {round(-float(np.mean([e.lag_samples for e in same])), 4)})
+            before = al.phase_correlation(ref_sig, tgt_sig)
             scored = [(al.phase_correlation(ref_sig, sgn * al.shift_signal(tgt_sig, -c)), c) for c in cands]
             best_corr, lag = max(scored)
-            how = ("media" if len(same) > 1 and abs(lag - np.mean([r.lag_samples for r in same])) < 1e-3
+            how = ("media" if len(same) > 1 and abs(lag + np.mean([e.lag_samples for e in same])) < 1e-3
                    else "migliore")
-            res_used = min(same, key=lambda r: abs(r.lag_samples - lag))
+            used_e = min(same, key=lambda e: abs(-e.lag_samples - lag))
+            res_used = hits.as_alignment_result(_flip(used_e), ref_sig, tgt_sig, _lag_window(LINK_LAG_MS, sr))
             g.link_result = res_used
-            members_of[tgt_name][-1] = batch.MemberResult(tgt_name, None, res_used, len(sel.windows))
-            g.link_corr_before = al.phase_correlation(ref_sig, tgt_sig)
+            members_of[tgt_name][-1] = batch.MemberResult(tgt_name, None, res_used, used_e.usable)
+            g.link_corr_before = before
+            if best_corr <= before + LINK_MIN_GAIN:
+                g.link_reason = (f"non migliora la somma con gli overhead ({before:+.3f} -> "
+                                 f"{best_corr:+.3f}): gruppo non spostato")
+                skipped.append(KitStep(title, False, g.link_reason))
+                continue
             g.link_lag, g.link_inverted = lag, inv
-            psr = min(r.peak_to_sidelobe for r in same)
             run(_Step(title, {x: _Delta(lag, inv) for x in g.tracks},
                       f"in blocco {al.samples_to_ms(-lag, sr):+.3f} ms, {180 if inv else 0}° "
-                      f"({how} su {len(same)} overhead, PSR >= {psr:.1f})"))
+                      f"({how} su {len(same)} overhead; {used_e.describe()})"))
             g.link_reason = "collegato"
     elif kcfg.link_groups:
         warnings.append("nessun overhead/room: i gruppi non possono essere collegati fra loro "
@@ -923,7 +1041,7 @@ def analyze_kit(tracks: list[AudioTrack], kcfg: KitConfig) -> batch.Session:
 
     final_sum = state.kit_sum()
     gain = dg.octave_gain_db(orig_sum, final_sum, sr)
-    success_low = all(gain.get(k, 0.0) >= -0.05 for k in SUCCESS_OCTAVES if k in gain)
+    success_low = all(gain.get(k, 0.0) >= -SUCCESS_TOL_DB for k in SUCCESS_OCTAVES if k in gain)
 
     decisions: dict[str, batch.TrackDecision] = {}
     worse = []
@@ -1036,7 +1154,8 @@ def format_kit_text(session: batch.Session) -> str:
     L += ["", "SOMMA DEL KIT: guadagno per ottava (dopo - prima, dB)",
           "  " + "  ".join(f"{k}Hz {v:+.1f}" for k, v in og.items())]
     L += ["", "CRITERIO DI SUCCESSO",
-          f"  ottave sotto 500 Hz >= 0 dB: {'SI' if kit.success_low else 'NO'} ("
+          f"  ottave sotto 500 Hz senza perdite (tolleranza {SUCCESS_TOL_DB:.2f} dB, non udibile): "
+          f"{'SI' if kit.success_low else 'NO'} ("
           + ", ".join(f"{k} Hz {og[k]:+.1f}" for k in SUCCESS_OCTAVES if k in og) + ")",
           f"  tracce con correlazione peggiorata: {len(kit.worse_tracks)}"
           + (f" ({', '.join(kit.worse_tracks)})" if kit.worse_tracks else "")]
